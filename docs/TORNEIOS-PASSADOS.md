@@ -31,10 +31,10 @@
 - Nada é enviado ao servidor.
 - Cada vídeo mostra: jogadores, fase, arena, set, batalha, tentativa (e tomada), data e duração. Também mostra as marcas "Reduel · tentativa anulada", "Após Reduel", "Gravação interrompida" e "Conferir depois".
 - Os vídeos marcados para conferir vêm primeiro.
-- Ações por vídeo: **Rever**, **Salvar no celular**, **Conferir depois** e **Descartar** (com confirmação).
+- Ações por vídeo: **Rever**, **Baixar vídeo**, **Compartilhar** (quando suportado), **Conferir depois** e **Descartar** (com confirmação).
 - "Descartar N vídeos listados" confirma a quantidade antes de apagar.
 - Descartar remove só o arquivo local e os metadados dele. A partida não muda, e cópias já exportadas não são apagadas.
-- O reprodutor é o mesmo do placar (`ReplayPlayer`): play/pausa, barra, velocidades de 0,25× a 2×, tela cheia com controles, zoom de análise, exportação e descarte. Aqui o botão de saída diz "✕ Fechar".
+- O reprodutor é o mesmo do placar (`ReplayPlayer`): play/pausa, barra, velocidades de 0,25× a 2×, tela cheia com controles, zoom de análise, "Baixar vídeo"/"Compartilhar" e descarte. Aqui o botão de saída diz "✕ Fechar".
 - Rever não abre o placar, não liga a câmera, não grava, não muda pontos, sets ou vencedor, não manda nada ao telão e não aciona Reduel.
 
 Estados da tela:

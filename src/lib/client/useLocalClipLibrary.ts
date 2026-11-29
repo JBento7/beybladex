@@ -49,9 +49,8 @@ export function useLocalClipLibrary(ownerId: string | null, tournamentId: string
       const capture = { ...(clip.capture ?? { width: null, height: null, frameRate: null, zoom: null, torch: null, configId: null }), fileWidth: w, fileHeight: h };
       try { await updateClip(clip.id, { capture }); patch(clip.id, { capture }); } catch { /* diagnostics only */ }
     },
-    markExported: async (id: string) => {
-      const exportedAt = Date.now();
-      try { await updateClip(id, { exportedAt }); patch(id, { exportedAt }); } catch { /* informational */ }
+    markExported: async (id: string, mark: Partial<ClipMeta>) => {
+      try { await updateClip(id, mark); patch(id, mark); } catch { /* informational */ }
     },
     markKept: async (id: string, kept: boolean) => {
       const status = kept ? "KEPT" as const : "AVAILABLE" as const;

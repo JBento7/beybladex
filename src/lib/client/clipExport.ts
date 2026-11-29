@@ -1,10 +1,11 @@
 "use client";
 
-// "Salvar no celular" (docs/VAR.md §8): hands the ORIGINAL local file to the
-// device — native share sheet when files can be shared, otherwise a download.
-// Nothing is re-recorded, converted or uploaded; the destination (Galeria,
-// Downloads, WhatsApp…) is chosen by the device, so the result reported is
-// only what the browser tells us.
+// VAR export (docs/VAR.md §8): two SEPARATE actions on the ORIGINAL local file.
+//  - "Baixar vídeo" → downloadFile(): an <a download>; the browser decides
+//    where it goes (usually Downloads) and never confirms it finished.
+//  - "Compartilhar" → shareFile(): the native share sheet, only when the
+//    browser can share this kind of file.
+// Nothing is re-recorded, converted or uploaded.
 
 import type { ExportResult } from "@/lib/replayCore";
 
@@ -13,6 +14,21 @@ export type PreparedFile = { file: File; blob: Blob; name: string };
 export function prepareFile(blob: Blob, name: string, mime: string): PreparedFile {
   const type = (mime || blob.type || "video/webm").split(";")[0];
   return { file: new File([blob], name, { type }), blob, name };
+}
+
+/** Before reading the video: can this browser share a file of this type at all? */
+export function canShareType(name: string, mime: string): boolean {
+  try {
+    const n = navigator as Navigator & { canShare?: (d: ShareData) => boolean };
+    if (typeof navigator.share !== "function" || typeof n.canShare !== "function") return false;
+    return n.canShare({ files: [new File([], name, { type: (mime || "video/webm").split(";")[0] })] });
+  } catch { return false; }
+}
+
+/** Is the tap that started the action still usable (downloads/share need one)? Unknown → true. */
+export function tapStillActive(): boolean {
+  const ua = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
+  return ua ? ua.isActive : true;
 }
 
 export function canShareFile(p: PreparedFile): boolean {
@@ -35,7 +51,7 @@ export async function shareFile(p: PreparedFile, title: string): Promise<ExportR
   }
 }
 
-/** Download fallback: the browser saves the original file (usually in Downloads). */
+/** "Baixar vídeo": the browser saves the original file where it saves downloads. Never opens the share sheet. */
 export function downloadFile(p: PreparedFile): ExportResult {
   try {
     const url = URL.createObjectURL(p.blob);

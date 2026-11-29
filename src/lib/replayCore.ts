@@ -31,8 +31,12 @@ export type ClipMeta = {
   take: number;
   /** Attempt of the battle (1 = first launch; +1 after each Reduel). */
   attempt?: number;
-  /** When the user saved/shared this clip (only after a KNOWN success). */
+  /** Older versions: "saved/shared" in one field. Kept as read-only history. */
   exportedAt?: number | null;
+  /** "Baixar vídeo": the download was REQUESTED (the browser doesn't confirm it finished). */
+  downloadRequestedAt?: number | null;
+  /** "Compartilhar": the native share sheet reported completion (cancel is not). */
+  sharedAt?: number | null;
   /** "Tentativa anulada — Reduel": the launch was repeated (kept for review). */
   voided?: boolean;
   /** What the camera REPORTED when the clip started (docs/CAMERA-ARENA.md):
@@ -261,7 +265,9 @@ export function clock(ms: number): string {
   return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 }
 
-// ── "Salvar no celular" (docs/VAR.md §8): export the ORIGINAL local file ──
+// ── Export (docs/VAR.md §8): "Baixar vídeo" and "Compartilhar" are separate ──
+// The ORIGINAL local file, never converted. A download goes where the browser
+// puts it (usually Downloads); the web can't place it in the Galeria.
 
 /** Extension of the REAL format (never rename WebM to MP4). */
 export function extensionFor(mime: string | null | undefined): string {
@@ -296,14 +302,33 @@ export function exportable(c: Pick<ClipMeta, "status" | "chunks" | "sizeBytes" |
 
 export type ExportResult = "shared" | "download_started" | "cancelled" | "needs_tap" | "failed";
 export const EXPORT_MESSAGE: Record<ExportResult, string> = {
-  shared: "Compartilhamento concluído.",
-  download_started: "Download iniciado (o arquivo costuma ir para a pasta Downloads).",
-  cancelled: "Operação cancelada.",
-  needs_tap: "Vídeo pronto: toque de novo para compartilhar ou baixar.",
+  shared: "Compartilhamento concluído pelo aparelho.",
+  download_started: "Download iniciado. Confira Downloads ou Meus Arquivos.",
+  cancelled: "Compartilhamento cancelado. Nada foi enviado.",
+  needs_tap: "Vídeo pronto: toque no botão de novo.",
   failed: "Não foi possível exportar o vídeo.",
 };
-/** Only a known success marks the clip as exported. */
+/** Only a known result is recorded: a requested download or a completed share. */
 export const exportSucceeded = (r: ExportResult) => r === "shared" || r === "download_started";
+export type ExportKind = "download" | "share";
+/** Metadata to record for a result (null: nothing to record — cancel, failure, waiting for a tap). */
+export function exportMark(r: ExportResult, now: number): { downloadRequestedAt?: number; sharedAt?: number } | null {
+  return r === "download_started" ? { downloadRequestedAt: now } : r === "shared" ? { sharedAt: now } : null;
+}
+/** The Galeria may not list some formats; the file still plays in a compatible app. */
+export function galleryNote(mime: string | null | undefined): string | null {
+  const ext = extensionFor(mime);
+  if (ext === "mp4" || ext === "mov") return null;
+  return `Arquivo ${ext.toUpperCase()} original: algumas Galerias não mostram este formato. Ele abre no navegador ou em apps compatíveis (por exemplo, VLC).`;
+}
+/** History line shown on a clip (what is known, nothing more). */
+export function exportHistory(c: Pick<ClipMeta, "downloadRequestedAt" | "sharedAt" | "exportedAt">, fmt: (t: number) => string): string[] {
+  const out: string[] = [];
+  if (c.downloadRequestedAt) out.push(`Download solicitado às ${fmt(c.downloadRequestedAt)}`);
+  if (c.sharedAt) out.push(`Compartilhado às ${fmt(c.sharedAt)}`);
+  if (!out.length && c.exportedAt) out.push(`Exportado às ${fmt(c.exportedAt)} (versão anterior)`);
+  return out;
+}
 
 
 // ── Past tournaments: "Vídeos do VAR" (docs/TORNEIOS-PASSADOS.md) ──

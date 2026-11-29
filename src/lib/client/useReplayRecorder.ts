@@ -476,8 +476,9 @@ export function useReplayRecorder({ ownerId, tournamentId, matchId, active }: { 
   }, [refresh]);
 
   /** Recorded only after a KNOWN success (share completed / download started). */
-  const markExported = useCallback(async (id: string) => {
-    try { await updateClip(id, { exportedAt: Date.now() }); } catch { /* informational */ }
+  /** Records only a KNOWN result: a requested download or a completed share. */
+  const markExported = useCallback(async (id: string, mark: Partial<ClipMeta>) => {
+    try { await updateClip(id, mark); } catch { /* informational */ }
     await refresh();
   }, [refresh]);
 

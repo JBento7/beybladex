@@ -130,3 +130,20 @@ test("past tournaments: local clip state, list order and tags (no assumption of 
   assert.deepEqual(clipTags({ status: "AVAILABLE", endReason: "limit" }), []);
   assert.doesNotMatch(VAR_LIBRARY_TEXT.empty, /apagad/, "an empty answer never claims the video was deleted");
 });
+
+test("VAR export: download and share are separate, only known results recorded", async () => {
+  const { EXPORT_MESSAGE, exportMark, galleryNote, exportHistory } = await import("../src/lib/replayCore.ts");
+  assert.equal(EXPORT_MESSAGE.download_started, "Download iniciado. Confira Downloads ou Meus Arquivos.");
+  for (const m of Object.values(EXPORT_MESSAGE)) assert.doesNotMatch(m, /Galeria|salvo com sucesso/i, "never claims the Galeria or a finished save");
+  assert.deepEqual(exportMark("download_started", 5), { downloadRequestedAt: 5 }, "a download is only 'requested'");
+  assert.deepEqual(exportMark("shared", 6), { sharedAt: 6 });
+  assert.equal(exportMark("cancelled", 7), null, "cancel is not a success");
+  assert.equal(exportMark("needs_tap", 7), null);
+  assert.equal(exportMark("failed", 7), null);
+  assert.equal(galleryNote("video/mp4;codecs=avc1"), null);
+  assert.match(galleryNote("video/webm;codecs=vp9")!, /WEBM.*Galerias/);
+  const fmt = (t: number) => String(t);
+  assert.deepEqual(exportHistory({ downloadRequestedAt: 1, sharedAt: 2 }, fmt), ["Download solicitado às 1", "Compartilhado às 2"]);
+  assert.deepEqual(exportHistory({ exportedAt: 3 }, fmt), ["Exportado às 3 (versão anterior)"], "older clips keep their history");
+  assert.deepEqual(exportHistory({}, fmt), []);
+});

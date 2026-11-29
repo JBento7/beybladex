@@ -13,13 +13,13 @@ import {
   formatLabel, shapeOf, speedLabelLong, storageAdvice, totalBytes, type ClipMeta,
 } from "@/lib/replayCore";
 import { exitFullscreen, isFs, requestFullscreen } from "@/lib/client/fullscreen";
-import { EXPORT_MESSAGE, exportFileName, exportSucceeded, exportable, type ExportResult } from "@/lib/replayCore";
-import { canShareFile, downloadFile, prepareFile, shareFile, type PreparedFile } from "@/lib/client/clipExport";
+import { EXPORT_MESSAGE, exportFileName, exportHistory, exportMark, exportable, galleryNote, type ExportKind, type ExportResult } from "@/lib/replayCore";
+import { canShareFile, canShareType, downloadFile, prepareFile, shareFile, tapStillActive, type PreparedFile } from "@/lib/client/clipExport";
 import type { ReplayRecorder } from "@/lib/client/useReplayRecorder";
 import type { CameraControls } from "@/lib/client/useCameraControls";
 
 /**
- * What the player and "Salvar no celular" need from storage. The live
+ * What the player and the export buttons ("Baixar vídeo" / "Compartilhar") need from storage. The live
  * scoreboard passes its recorder; a past tournament's "Vídeos do VAR" passes
  * a read-only library (useLocalClipLibrary) with no camera at all.
  */
@@ -151,70 +151,98 @@ export function ReplayBar({ r, cam, onCameraMode, onVideos, onSettings, onReview
 }
 
 /**
- * "📲 Salvar no celular": the ORIGINAL local file of ONE clip, by the native
- * share sheet (when files can be shared) or a download. Manual, one clip at a
- * time; the VAR copy is kept until "Descartar cópia do VAR".
+ * Export of ONE clip's original file (docs/VAR.md §8), two separate actions:
+ *  - "⬇ Baixar vídeo" (main): a download only — never the share sheet;
+ *  - "Compartilhar" (secondary): the native share sheet, only when supported.
+ * The file is read once; if the browser needs a new tap after reading it,
+ * "Vídeo pronto — baixar/compartilhar" uses the SAME prepared file. The VAR
+ * copy is never removed here except by "Já conferi o arquivo — descartar
+ * cópia do VAR" (with confirmation).
  */
-export function SaveToPhone({ clip, r, tournamentName, onDiscarded, compact = false }: {
+export function SaveToPhone({ clip, r, tournamentName, onDiscarded, compact = false, showDiscard = true }: {
   clip: ClipMeta; r: ClipOps; tournamentName: string | null; onDiscarded?: () => void; compact?: boolean;
+  /** false inside the player: its menu already has its own discard. */
+  showDiscard?: boolean;
 }) {
-  const [phase, setPhase] = useState<"idle" | "preparing" | "ready" | "done">("idle");
-  const [msg, setMsg] = useState<string | null>(null);
-  const [ok, setOk] = useState(false);
+  const [busy, setBusy] = useState<ExportKind | null>(null);
+  const [waiting, setWaiting] = useState<ExportKind | null>(null); // prepared, needs a fresh tap
+  const [msg, setMsg] = useState<{ text: string; tone: "ok" | "info" | "warn" } | null>(null);
+  const [done, setDone] = useState<{ download?: number; share?: number }>({});
   const prep = useRef<PreparedFile | null>(null);
-  const busy = useRef(false);
+  const lock = useRef(false);
   const can = exportable(clip);
   const name = exportFileName(tournamentName, clip);
-  const btn = `${compact ? "min-h-[44px] px-3 text-sm" : "min-h-[44px] px-3 text-sm"} rounded-lg font-bold disabled:opacity-40`;
+  const [shareOk, setShareOk] = useState(false);
+  useEffect(() => { setShareOk(canShareType(name, clip.mimeType)); }, [name, clip.mimeType]);
+  const note = galleryNote(clip.mimeType);
+  const btn = `min-h-[44px] ${compact ? "px-3 text-sm" : "px-4 text-sm"} rounded-lg font-bold disabled:opacity-40`;
+  const hhmm = (t: number) => new Date(t).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
 
   const finish = async (res: ExportResult) => {
-    setMsg(EXPORT_MESSAGE[res]);
-    if (exportSucceeded(res)) { setOk(true); setPhase("done"); await r.markExported(clip.id); }
-    else setPhase(res === "cancelled" ? "idle" : "ready");
+    const mark = exportMark(res, Date.now());
+    if (mark) {
+      setDone((d) => ({ ...d, ...(mark.downloadRequestedAt ? { download: mark.downloadRequestedAt } : {}), ...(mark.sharedAt ? { share: mark.sharedAt } : {}) }));
+      await r.markExported(clip.id, mark);
+    }
+    setMsg({ text: EXPORT_MESSAGE[res], tone: res === "shared" || res === "download_started" ? "ok" : res === "cancelled" ? "info" : "warn" });
   };
-  const start = async () => {
-    if (busy.current || !can.ok) return;
-    busy.current = true;
-    setPhase("preparing"); setMsg("Preparando vídeo…"); setOk(false);
+  const run = async (kind: ExportKind, p: PreparedFile) => {
+    if (kind === "download") return downloadFile(p);
+    if (!canShareFile(p)) return "failed" as const;
+    return shareFile(p, name);
+  };
+  const act = async (kind: ExportKind) => {
+    if (lock.current || !can.ok) return;
+    lock.current = true; setBusy(kind); setMsg(null);
     try {
-      const blob = await r.blobOf(clip);
-      if (!blob.size) { setMsg(EXPORT_MESSAGE.failed); setPhase("idle"); return; }
-      prep.current = prepareFile(blob, name, clip.mimeType);
-      await finish(canShareFile(prep.current) ? await shareFile(prep.current, name) : downloadFile(prep.current));
-    } catch { setMsg(EXPORT_MESSAGE.failed); setPhase("idle"); }
-    finally { busy.current = false; }
-  };
-  const again = async (how: "share" | "download") => {
-    const p = prep.current;
-    if (!p || busy.current) return;
-    busy.current = true;
-    try { await finish(how === "share" ? await shareFile(p, name) : downloadFile(p)); } finally { busy.current = false; }
+      if (waiting === kind && prep.current) { // second tap: same file, no new preparation
+        setWaiting(null);
+        const res = await run(kind, prep.current);
+        if (res === "needs_tap") { setWaiting(kind); setMsg({ text: EXPORT_MESSAGE.needs_tap, tone: "info" }); } else await finish(res);
+        return;
+      }
+      if (!prep.current) {
+        setMsg({ text: "Preparando vídeo…", tone: "info" });
+        const blob = await r.blobOf(clip);
+        if (!blob.size) { setMsg({ text: EXPORT_MESSAGE.failed, tone: "warn" }); return; }
+        prep.current = prepareFile(blob, name, clip.mimeType);
+      }
+      // Reading the file can outlast the tap: then ask for one more tap instead of failing.
+      if (!tapStillActive()) { setWaiting(kind); setMsg({ text: kind === "download" ? "Vídeo pronto — toque em “Vídeo pronto — baixar”." : "Vídeo pronto — toque em “Vídeo pronto — compartilhar”.", tone: "info" }); return; }
+      const res = await run(kind, prep.current);
+      if (res === "needs_tap") { setWaiting(kind); setMsg({ text: EXPORT_MESSAGE.needs_tap, tone: "info" }); } else await finish(res);
+    } catch { setMsg({ text: EXPORT_MESSAGE.failed, tone: "warn" }); }
+    finally { lock.current = false; setBusy(null); }
   };
   const discard = async () => {
-    if (!window.confirm("Descartar a cópia do VAR? Isso remove só a gravação guardada pelo site neste aparelho — o arquivo que você salvou ou compartilhou não é apagado.")) return;
+    if (!window.confirm("Descartar a cópia do VAR? Remove só a gravação guardada pelo site neste aparelho. O arquivo baixado ou compartilhado não é apagado — confira antes se ele abre.")) return;
     await r.deleteMany([clip.id]);
     onDiscarded?.();
   };
+  const history = exportHistory({ downloadRequestedAt: done.download ?? clip.downloadRequestedAt, sharedAt: done.share ?? clip.sharedAt, exportedAt: clip.exportedAt }, hhmm);
+  const exportedSomehow = history.length > 0;
 
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      {phase !== "ready" && (
-        <button type="button" onClick={start} disabled={!can.ok || phase === "preparing"} title={can.reason} className={`${btn} border border-[#38BDF8]/70 text-[#38BDF8]`}>
-          {phase === "preparing" ? "◐ Preparando vídeo…" : "📲 Salvar no celular"}
+    <div className="grid gap-1.5">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <button type="button" onClick={() => act("download")} disabled={!can.ok || busy !== null} title={can.reason}
+          className={`${btn} ${waiting === "download" ? "bg-brand-yellow text-black" : "bg-[#38BDF8] text-black"}`}>
+          {busy === "download" ? "◐ Preparando…" : waiting === "download" ? "Vídeo pronto — baixar" : "⬇ Baixar vídeo"}
         </button>
-      )}
-      {phase === "ready" && prep.current && (
-        <>
-          {canShareFile(prep.current) && <button type="button" onClick={() => again("share")} className={`${btn} border border-[#38BDF8]/70 text-[#38BDF8]`}>📲 Compartilhar</button>}
-          <button type="button" onClick={() => again("download")} className={`${btn} border border-line text-gray-100`}>⬇ Baixar vídeo</button>
-        </>
-      )}
-      {phase === "done" && ok && (
-        <button type="button" onClick={discard} className={`${btn} border border-red-500/50 text-red-200`}>Descartar cópia do VAR</button>
-      )}
+        {shareOk && (
+          <button type="button" onClick={() => act("share")} disabled={!can.ok || busy !== null}
+            className={`${btn} border ${waiting === "share" ? "border-brand-yellow text-brand-yellow" : "border-[#38BDF8]/70 text-[#38BDF8]"}`}>
+            {busy === "share" ? "◐ Preparando…" : waiting === "share" ? "Vídeo pronto — compartilhar" : "Compartilhar"}
+          </button>
+        )}
+      </div>
       {!can.ok && <span className="text-[12px] text-gray-400">{can.reason}</span>}
-      {msg && <span role="status" className={`text-[12px] ${ok ? "text-green-300" : phase === "preparing" ? "text-gray-300" : "text-amber-200"}`}>{msg}{ok ? " O vídeo continua no VAR até você descartar." : ""}</span>}
-      {clip.exportedAt && phase === "idle" && !msg && <span className="text-[12px] text-gray-400">Já salvo/compartilhado às {new Date(clip.exportedAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</span>}
+      {msg && <span role="status" className={`text-[12px] ${msg.tone === "ok" ? "text-green-300" : msg.tone === "warn" ? "text-amber-200" : "text-gray-300"}`}>{msg.text}{msg.tone === "ok" ? " O vídeo continua no VAR." : ""}</span>}
+      {history.length > 0 && <span className="text-[12px] text-gray-400">{history.join(" · ")}</span>}
+      {note && can.ok && <span className="text-[11px] text-gray-500">{note}</span>}
+      {exportedSomehow && showDiscard && (
+        <button type="button" onClick={discard} className={`${btn} justify-self-start border border-red-500/50 text-red-200 text-left`}>Já conferi o arquivo — descartar cópia do VAR</button>
+      )}
     </div>
   );
 }
@@ -400,7 +428,7 @@ export function ReplayPlayer({ clip, r, onClose, inline = false, tournamentName 
               <button type="button" onClick={() => seek(t + 1)} disabled={!ready} className={`${sb} flex-1`}>+1 s</button>
             </div>
             <button type="button" onClick={keep} disabled={busy} className={`${sb} text-left px-3`}>{clip.status === "KEPT" ? "Deixar de manter" : "Manter vídeo para conferir depois"}</button>
-            <SaveToPhone clip={{ ...clip, capture: { ...(clip.capture ?? { width: null, height: null, frameRate: null, zoom: null, torch: null, configId: null }), ...(dims ? { fileWidth: dims.w, fileHeight: dims.h } : {}) } }} r={r} tournamentName={tournamentName} onDiscarded={onClose} compact />
+            <SaveToPhone clip={{ ...clip, capture: { ...(clip.capture ?? { width: null, height: null, frameRate: null, zoom: null, torch: null, configId: null }), ...(dims ? { fileWidth: dims.w, fileHeight: dims.h } : {}) } }} r={r} tournamentName={tournamentName} onDiscarded={onClose} compact showDiscard={false} />
             <button type="button" onClick={discard} disabled={busy} className="min-h-[44px] px-3 rounded-lg border border-green-500/60 text-sm font-bold text-green-200 text-left">✓ Tudo certo — descartar vídeo</button>
             <details className="text-[12px] text-gray-300">
               <summary className="min-h-[44px] flex items-center cursor-pointer font-bold">Informações</summary>

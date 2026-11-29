@@ -2,7 +2,7 @@
 
 // "Vídeos do VAR" of a tournament — REVIEW ONLY (docs/TORNEIOS-PASSADOS.md).
 // Lists the clips this account recorded ON THIS DEVICE for this tournament
-// (IndexedDB), with the existing player and "Salvar no celular". It never
+// (IndexedDB), with the existing player and "Baixar vídeo" / "Compartilhar". It never
 // opens the scoreboard, turns on a camera, records, changes a score, talks to
 // the Arena screen or starts a Reduel, and never sends a video anywhere.
 
