@@ -421,8 +421,8 @@ export function MatchRecordings({ r, onReview, open, onToggle, tournamentName = 
             {r.storage?.usage != null ? ` Espaço usado por este site: ${formatBytes(r.storage.usage)}${r.storage.quota ? ` de ${formatBytes(r.storage.quota)}` : ""}.` : ""}
           </p>
           <div className="mt-2 flex flex-wrap gap-2">
-            {list.length > 0 && <button type="button" onClick={deleteAll} className="min-h-[40px] px-3 rounded-lg border border-red-500/40 text-sm text-red-200">Apagar gravações desta partida</button>}
-            <button type="button" onClick={() => setCleanup(true)} className="min-h-[40px] px-3 rounded-lg border border-line text-sm text-gray-200">Limpar gravações antigas</button>
+            {list.length > 0 && <button type="button" onClick={deleteAll} className="min-h-[44px] px-3 rounded-lg border border-red-500/40 text-sm text-red-200">Apagar vídeos desta partida</button>}
+            <button type="button" onClick={() => setCleanup(true)} className="min-h-[44px] px-3 rounded-lg border border-line text-sm text-gray-200">Limpar vídeos antigos</button>
           </div>
         </div>
       )}
@@ -449,10 +449,10 @@ function CleanupDialog({ r, onClose }: { r: ReplayRecorder; onClose: () => void 
     try { await r.deleteMany(chosen.map((c) => c.id)); onClose(); } finally { setBusy(false); }
   };
   return (
-    <div className="fixed inset-0 z-[60] bg-black/80 flex items-end sm:items-center justify-center" role="dialog" aria-modal="true" aria-label="Limpar gravações antigas">
+    <div className="fixed inset-0 z-[60] bg-black/80 flex items-end sm:items-center justify-center" role="dialog" aria-modal="true" aria-label="Limpar vídeos antigos">
       <div className="w-full max-w-lg max-h-[85vh] flex flex-col bg-app border border-line rounded-t-2xl sm:rounded-2xl">
         <div className="px-4 py-3 border-b border-line">
-          <div className="font-bold text-white">Limpar gravações antigas</div>
+          <div className="font-bold text-white">Limpar vídeos antigos</div>
           <p className="text-xs text-gray-400">Todas as gravações da sua conta neste aparelho. As de mais de 1 dia já vêm marcadas; as mantidas para revisão nunca vêm marcadas.</p>
         </div>
         <div className="flex-1 min-h-0 overflow-y-auto px-4 py-2">
@@ -497,7 +497,7 @@ export function MatchEndRecordings({ r, onReviewAll }: { r: ReplayRecorder; onRe
       <p className="text-xs text-gray-400 mt-0.5">{STORAGE_MSG}</p>
       <div className="mt-2 grid gap-2">
         <button type="button" onClick={onReviewAll} className="min-h-[44px] rounded-lg bg-brand-yellow text-black font-bold">Revisar gravações</button>
-        <button type="button" onClick={deleteAll} className="min-h-[44px] rounded-lg border border-red-500/40 text-red-200 font-bold">Apagar gravações desta partida</button>
+        <button type="button" onClick={deleteAll} className="min-h-[44px] rounded-lg border border-red-500/40 text-red-200 font-bold">Apagar vídeos desta partida</button>
         <button type="button" onClick={() => setDismissed(true)} className="min-h-[44px] rounded-lg border border-line text-gray-200 font-bold">Manter neste aparelho</button>
       </div>
     </div>

@@ -1805,7 +1805,7 @@ export default function ScoreModal({
           )}
           {panelOpen && !replayClip && (
             <section aria-label="Painel da partida" className="absolute inset-x-0 bottom-0 max-h-[78%] overflow-y-auto overscroll-contain rounded-t-xl border-t border-line bg-[#0B0F14]/95 px-3 pb-3 pt-2 z-10">
-              <div className="sticky top-0 -mx-3 px-3 py-1 bg-[#0B0F14]/95 flex items-center gap-2 z-10">
+              <div className="sticky top-0 -mx-3 px-3 py-1 bg-[#0B0F14] border-b border-line flex items-center gap-2 z-10">
                 <b className="flex-1 text-sm text-white">Painel da partida</b>
                 {!panelForced && <button type="button" onClick={() => { setPanelManual(false); setRecsOpen(false); }} className="min-h-[44px] px-3 rounded-lg border border-line text-sm text-gray-200">Ocultar</button>}
               </div>
