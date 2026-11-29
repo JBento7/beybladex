@@ -1,4 +1,5 @@
 import { getServerSession } from "next-auth";
+import VarLibrary from "./VarLibrary";
 import { safeJudgeReturn } from "@/lib/judgeNav";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
@@ -158,6 +159,8 @@ type MatchCardProps = {
   openScoreFor?: string | null;
   /** ?voltar= (validated judge-area path): where that scoreboard returns when closed. */
   returnTo?: string | null;
+  /** Finished event: "Ver vídeos do VAR" on finished matches (this device's files, review only). */
+  varLinks?: boolean;
 };
 
 // One match. Works in a single phone-width column: names wrap instead of being
@@ -180,6 +183,7 @@ function MatchCard({
   flagged,
   openScoreFor = null,
   returnTo = null,
+  varLinks = false,
 }: MatchCardProps) {
   const problem = flagged?.get(match.id);
   const flagBox = problem ? (
@@ -254,6 +258,11 @@ function MatchCard({
         {row(match.player2, p2Points)}
       </div>
       {flagBox}
+      {varLinks && isFinished && (
+        <Link href={`/tournaments/${tournamentId}?aba=var&partida=${match.id}#videos-var`} scroll={false} className="tap self-start inline-flex items-center gap-1 px-3 rounded-lg border border-[#38BDF8]/50 text-[#38BDF8] text-sm font-bold">
+          🎞 Ver vídeos do VAR
+        </Link>
+      )}
       {(match.judge || match.isWalkover || (canScore && !isFinished) ||
         (usesBattleDeck(deckType) && !isFinished && currentUserId && (currentUserId === match.player1.id || currentUserId === match.player2.id))) && (
         <div className="flex items-center gap-2 flex-wrap">
@@ -363,7 +372,7 @@ function BracketView({
 export default async function TournamentDetailPage(
   props: {
     params: Promise<{ id: string }>;
-    searchParams?: Promise<{ aba?: string; placar?: string; voltar?: string }>;
+    searchParams?: Promise<{ aba?: string; placar?: string; voltar?: string; partida?: string; rodada?: string; arena?: string }>;
   }
 ) {
   const searchParams = await props.searchParams;
@@ -382,18 +391,22 @@ export default async function TournamentDetailPage(
   const meta = await prisma.tournament.findUnique({ where: { id: params.id }, select: { status: true, organizerId: true, communitySlug: true, isPartnership: true } });
   // Drafts are private: only the organizer and admins of the league see them.
   if (!meta || (meta.status === "DRAFT" && !canSeeDraft(session, meta))) notFound();
-  const TAB_KEYS = ["resumo", "classificacao", "partidas", "regras"] as const;
+  const TAB_KEYS = ["resumo", "classificacao", "partidas", "regras", "var"] as const;
   type TabKey = (typeof TAB_KEYS)[number];
   const kioskViewer = isJudgeAccount(session?.user?.email);
+  // "Vídeos do VAR" (docs/TORNEIOS-PASSADOS.md): review only, finished events.
+  const varTab = meta.status === "FINISHED";
+  const asked = (TAB_KEYS as readonly string[]).includes(searchParams?.aba ?? "") ? (searchParams!.aba as TabKey) : null;
   const tab: TabKey = kioskViewer
-    ? "partidas"
-    : (TAB_KEYS as readonly string[]).includes(searchParams?.aba ?? "")
-      ? (searchParams!.aba as TabKey)
+    ? (asked === "var" && varTab ? "var" : "partidas")
+    : asked && (asked !== "var" || varTab)
+      ? asked
       : meta.status === "IN_PROGRESS" ? "partidas" : "resumo";
   const needParticipants = tab !== "regras";
   const needMatches = tab !== "regras";
   const needPoints = tab === "classificacao" || tab === "partidas";
-  const needSets = tab === "partidas" && session?.user.role === "ORGANIZER";
+  // Sets: admins on "Partidas"; everyone on a finished event's history (results are public).
+  const needSets = tab === "partidas" && (session?.user.role === "ORGANIZER" || meta.status === "FINISHED");
   const NONE = { id: "__none__" }; // keeps the relation (and its types) but returns nothing
 
   const [loaded, pointSums] = await Promise.all([
@@ -843,6 +856,7 @@ export default async function TournamentDetailPage(
     { key: "classificacao", label: "Classificação" },
     { key: "partidas", label: "Partidas" },
     { key: "regras", label: "Regras" },
+    ...(varTab ? [{ key: "var" as const, label: "Vídeos do VAR" }] : []),
   ];
 
   // Admin match editor data: all non-bye matches
@@ -939,6 +953,8 @@ export default async function TournamentDetailPage(
     canOperate,
     byeText,
     flagged,
+    // Finished event: each finished match links to its local VAR videos (review only).
+    varLinks: varTab && !!session,
   };
   const card = "bg-gray-900 border border-gray-800 rounded-xl p-4 sm:p-6";
 
@@ -1405,8 +1421,78 @@ export default async function TournamentDetailPage(
     </section>
   );
 
+  // ── Finished event: query matches by phase/round and arena (read only) ──
+  const histRound = /^\d{1,3}$/.test(searchParams?.rodada ?? "") ? Number(searchParams!.rodada) : null;
+  const histArena = /^\d{1,2}$/.test(searchParams?.arena ?? "") ? Number(searchParams!.arena) : null;
+  const playedMatches = tournament.matches.filter((m) => m.player1.id !== m.player2.id);
+  const histRounds = [...new Set(playedMatches.map((m) => m.round))].sort((a, b) => a - b);
+  const histArenas = [...new Set(playedMatches.map((m) => m.arena).filter((a): a is number => a != null))].sort((a, b) => a - b);
+  const histRows = playedMatches.filter((m) => (histRound == null || m.round === histRound) && (histArena == null || m.arena === histArena));
+  const histHref = (r: number | null, a: number | null) => `?aba=partidas${r != null ? `&rodada=${r}` : ""}${a != null ? `&arena=${a}` : ""}#historico`;
+  const chip = (on: boolean) => `tap inline-flex items-center px-3 rounded-lg text-sm font-bold border ${on ? "bg-brand-red border-brand-red text-white" : "bg-gray-900 border-gray-700 text-gray-200"}`;
+  const historyContent = tournament.status === "FINISHED" && playedMatches.length > 0 && (
+    <section id="historico" aria-labelledby="historico-titulo" className={`${card} scroll-mt-24`}>
+      <h3 id="historico-titulo" className="text-lg font-bold text-white">Consultar partidas</h3>
+      <p className="text-xs text-gray-400 mt-0.5">Torneio finalizado: somente consulta. Nenhuma ação de pontuação é aberta aqui.</p>
+      <div className="mt-3">
+        <div className="text-xs font-bold text-gray-300 mb-1">Fase / rodada</div>
+        <div className="flex flex-wrap gap-2">
+          <Link href={histHref(null, histArena)} scroll={false} className={chip(histRound == null)}>Todas</Link>
+          {histRounds.map((r) => <Link key={r} href={histHref(r, histArena)} scroll={false} className={chip(histRound === r)}>{roundLabel(r)}</Link>)}
+        </div>
+      </div>
+      {histArenas.length > 1 && (
+        <div className="mt-3">
+          <div className="text-xs font-bold text-gray-300 mb-1">Arena</div>
+          <div className="flex flex-wrap gap-2">
+            <Link href={histHref(histRound, null)} scroll={false} className={chip(histArena == null)}>Todas</Link>
+            {histArenas.map((a) => <Link key={a} href={histHref(histRound, a)} scroll={false} className={chip(histArena === a)}>Arena {a}</Link>)}
+          </div>
+        </div>
+      )}
+      <p className="mt-3 text-xs text-gray-400" aria-live="polite">{histRows.length} partida{histRows.length === 1 ? "" : "s"}</p>
+      {histRows.length === 0 ? <p className="text-sm text-gray-300 py-4">Nenhuma partida com esses filtros.</p> : (
+        <ul className="mt-2 grid gap-2 sm:grid-cols-2">
+          {histRows.map((m) => {
+            const pts = (uid: string) => m.points.filter((p) => p.userId === uid).reduce((a, p) => a + p.points, 0);
+            const sets = [...m.sets].sort((a, b) => a.setNumber - b.setNumber);
+            const s1 = sets.filter((x) => x.winnerId === m.player1.id).length, s2 = sets.filter((x) => x.winnerId === m.player2.id).length;
+            const winner = m.winner ? playerLabel(m.winner, isAdminUser) : null;
+            return (
+              <li key={m.id} className="rounded-lg border border-gray-700 bg-gray-800 p-3">
+                <div className="text-xs text-gray-400">{m.isThirdPlace ? "Disputa de 3º lugar" : roundLabel(m.round)}{m.arena != null ? ` · Arena ${m.arena}` : ""}{m.status !== "FINISHED" ? " · não concluída" : ""}</div>
+                <div className="mt-1 text-sm font-bold text-white break-anywhere">{playerLabel(m.player1, isAdminUser)} <span className="text-gray-500">×</span> {playerLabel(m.player2, isAdminUser)}</div>
+                {m.isWalkover ? <div className="text-sm text-gray-300">Vitória por W.O.</div> : (
+                  <div className="text-sm text-gray-200 tabular-nums">
+                    Placar: {pts(m.player1.id)} × {pts(m.player2.id)}{sets.length > 0 && <> · Sets: {s1} × {s2} <span className="text-gray-400">({sets.map((x) => `${x.player1Points}-${x.player2Points}`).join(", ")})</span></>}
+                  </div>
+                )}
+                {winner && <div className="text-sm text-amber-300"><span aria-hidden="true">🏆 </span>Vencedor: {winner}</div>}
+                {session && m.status === "FINISHED" && (
+                  <Link href={`?aba=var&partida=${m.id}#videos-var`} scroll={false} className="tap mt-2 inline-flex items-center px-3 rounded-lg border border-[#38BDF8]/50 text-[#38BDF8] text-sm font-bold">🎞 Ver vídeos do VAR</Link>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+
+  // ── "Vídeos do VAR" tab: this device's files, review only ──
+  const varContent = varTab && (
+    <VarLibrary
+      tournamentId={tournament.id}
+      tournamentName={tournament.name}
+      ownerId={session?.user.id ?? null}
+      initialMatch={typeof searchParams?.partida === "string" ? searchParams.partida : null}
+      matches={playedMatches.map((m) => ({ id: m.id, players: `${playerLabel(m.player1, isAdminUser)} × ${playerLabel(m.player2, isAdminUser)}`, arena: m.arena, phase: m.isThirdPlace ? "3º lugar" : roundLabel(m.round) }))}
+    />
+  );
+
   const matchesContent = sortedRounds.length > 0 ? (
     <div className="space-y-6">
+      {historyContent}
       {integrityBanner}
       {stalledBanner}
       {tournament.status === "IN_PROGRESS" && currentRound != null && !judgeKiosk && (
@@ -1654,7 +1740,17 @@ export default async function TournamentDetailPage(
             {tournament.name}
             {tournament.isTest && !/teste/i.test(tournament.name) && <span className="text-xs font-bold px-2 py-0.5 rounded bg-yellow-900/40 text-yellow-300">TESTE</span>}
           </h1>
-        ) : (
+        ) : null}
+        {judgeKiosk && varTab ? (
+          // Judge account on a finished event: matches and this device's VAR videos (no other pages).
+          <nav aria-label="Seções do torneio" className="grid grid-cols-2 gap-2 mb-4">
+            {([["partidas", "Partidas"], ["var", "Vídeos do VAR"]] as const).map(([k, label]) => (
+              <Link key={k} href={`?aba=${k}`} scroll={false} aria-current={tab === k ? "page" : undefined}
+                className={`tap flex items-center justify-center rounded-lg px-2 text-sm font-bold ${tab === k ? "bg-brand-red text-white" : "bg-gray-900 border border-gray-800 text-gray-200"}`}>{label}</Link>
+            ))}
+          </nav>
+        ) : null}
+        {judgeKiosk ? null : (
           <header className="bg-gray-900 border border-gray-800 rounded-2xl overflow-hidden mb-4">
             {/* Gallery: cover first, then the organizer's order; nothing when
                 the event has no image (docs/GALERIA.md). */}
@@ -1731,7 +1827,7 @@ export default async function TournamentDetailPage(
 
         {!judgeKiosk && (
           <nav aria-label="Seções do torneio" className="sticky top-[var(--header-h)] z-20 -mx-4 px-4 py-2 mb-4 bg-app/95 backdrop-blur">
-            <ul className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <ul className={`grid grid-cols-2 gap-2 ${TABS.length > 4 ? "sm:grid-cols-5" : "sm:grid-cols-4"}`}>
               {TABS.map((t) => (
                 <li key={t.key}>
                   <Link
@@ -1757,6 +1853,7 @@ export default async function TournamentDetailPage(
           {tab === "classificacao" && classificationContent}
           {tab === "partidas" && matchesContent}
           {tab === "regras" && rulesContent}
+          {tab === "var" && varContent}
         </div>
       </main>
     </div>

@@ -12,7 +12,8 @@ Gravação e replay de lances **somente neste dispositivo**, para conferir um la
 
 - **No aparelho, no IndexedDB do navegador** (banco `lbl-replays`):
   - store `clips`: os dados do trecho;
-  - store `chunks`: o vídeo em blocos de ~1 s.
+  - store `chunks`: o vídeo em blocos de ~1 s;
+  - versão 3: índice `owner_tournament` (conta + torneio) para a aba "Vídeos do VAR" dos torneios passados (docs/TORNEIOS-PASSADOS.md). A migração só acrescenta, nunca apaga.
 - **Nunca vão para a rede:** nada é enviado para Vercel, Supabase ou outro serviço, e nenhuma rota do servidor recebe vídeo. O teste e2e confere isso: nenhuma requisição leva corpo de vídeo.
 - **Nunca no `localStorage`.** Ele guarda só a preferência de qualidade (`lbl:replay:qualidade`).
 - **Dados de cada trecho** (`lib/replayCore.ClipMeta`):

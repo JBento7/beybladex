@@ -109,3 +109,24 @@ test("VAR export: organized name, real extension, only finished playable clips",
   assert.equal(exportSucceeded("cancelled"), false, "a cancelled share is not an export");
   assert.equal(exportSucceeded("download_started"), true);
 });
+
+test("past tournaments: local clip state, list order and tags (no assumption of deletion)", async () => {
+  const { localClipState, libraryList, clipTags, VAR_LIBRARY_TEXT } = await import("../src/lib/replayCore.ts");
+  const c = { status: "AVAILABLE" as const, chunks: 3, sizeBytes: 900 };
+  assert.equal(localClipState(c, 3), "ok");
+  assert.equal(localClipState(c, 2), "unavailable", "blocks missing");
+  assert.equal(localClipState(c, undefined), "unavailable");
+  assert.equal(localClipState({ ...c, chunks: 0 }, 0), "unavailable", "metadata without video");
+  assert.equal(localClipState({ ...c, status: "RECORDING" as const }, 3), "unavailable");
+  const clips = [
+    { id: "a", matchId: "m1", status: "AVAILABLE" as const, createdAt: 3 },
+    { id: "b", matchId: "m2", status: "KEPT" as const, createdAt: 1 },
+    { id: "c", matchId: "m1", status: "INTERRUPTED" as const, createdAt: 2 },
+  ];
+  assert.deepEqual(libraryList(clips).map((x) => x.id), ["b", "a", "c"], "kept for review first, then newest");
+  assert.deepEqual(libraryList(clips, "m1").map((x) => x.id), ["a", "c"]);
+  assert.deepEqual(clipTags({ voided: true, attempt: 1, status: "KEPT" }), ["Reduel · tentativa anulada", "Conferir depois"]);
+  assert.deepEqual(clipTags({ attempt: 2, status: "INTERRUPTED", endReason: "interrupted" }), ["Após Reduel", "Gravação interrompida"]);
+  assert.deepEqual(clipTags({ status: "AVAILABLE", endReason: "limit" }), []);
+  assert.doesNotMatch(VAR_LIBRARY_TEXT.empty, /apagad/, "an empty answer never claims the video was deleted");
+});

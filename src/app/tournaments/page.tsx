@@ -43,7 +43,7 @@ export default async function TournamentsPage(
       </div>
     );
   }
-  const noTournamentsAtAll = first.counts.todos === 0 && status === "todos" && liga === "todas" && !q.trim();
+  const noTournamentsAtAll = first.counts.todos === 0 && (status === "ativos" || status === "anteriores") && liga === "todas" && !q.trim();
 
   return (
     <div className="min-h-screen bg-app">
@@ -53,7 +53,7 @@ export default async function TournamentsPage(
         <div className="mb-6 desk:mb-8">
           <PageHeader
             title="Torneios"
-            description="Próximos eventos, torneios em andamento e resultados anteriores."
+            description="Ativos: próximos e em andamento. Passados: eventos finalizados, com partidas e vídeos do VAR."
             actions={session ? <ButtonLink href="/tournaments/create" variant="primary">Criar torneio</ButtonLink> : undefined}
           />
         </div>

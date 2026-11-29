@@ -33,7 +33,7 @@ export const metadata: Metadata = { title: "Juiz" };
 // scoreboard opens only on "Arbitrar"/"Continuar arbitragem" and comes back
 // to the same arena when closed (?voltar=).
 
-type SP = { aba?: string; torneio?: string; arena?: string };
+type SP = { aba?: string; torneio?: string; arena?: string; ver?: string; pg?: string; q?: string };
 
 export default async function JudgeHome(props: { searchParams: Promise<SP> }) {
   const sp = await props.searchParams;
@@ -57,7 +57,9 @@ export default async function JudgeHome(props: { searchParams: Promise<SP> }) {
       <AutoRefresh url="/api/tournaments/version" intervalMs={10000} />
       <Suspense fallback={null}><RememberJudgePage /></Suspense>
       <main className="max-w-2xl mx-auto px-4 py-6">
-        {!tournamentId
+        {!tournamentId && sp.ver === "passados"
+          ? <PastStep tab={tab} community={community} visible={visible} page={/^\d{1,3}$/.test(sp.pg ?? "") ? Number(sp.pg) : 0} q={(sp.q ?? "").slice(0, 80)} />
+          : !tournamentId
           ? <TournamentsStep tab={tab} community={community} visible={visible} />
           : <TournamentStep tab={tab} tournamentId={tournamentId} arena={arenaSel} visible={visible} session={session} />}
       </main>
@@ -85,6 +87,7 @@ async function TournamentsStep({ tab, community, visible }: { tab: JudgeTab; com
   return (
     <>
       <Crumbs items={[{ label: "Torneios" }]} />
+      <ActivePastSwitch tab={tab} past={false} />
       <h1 className="text-xl font-bold text-white mb-1">Torneios ativos</h1>
       <p className="text-gray-500 text-sm mb-4">Escolha o torneio, depois a arena e a partida. O placar só abre quando você tocar em Arbitrar.</p>
       <div className="flex gap-2 mb-5" role="tablist" aria-label="Tipo de torneio">
@@ -150,7 +153,10 @@ async function TournamentStep({ tab, tournamentId, arena, visible, session }: {
     return (<><Crumbs items={[{ label: "Torneios", href: back.href }]} /><Empty text="Você não tem acesso a este torneio, ou ele não existe." action={back} /></>);
   }
   const crumbs = [{ label: "Torneios", href: back.href }, { label: t.name, href: arena != null ? judgeHref({ tab, tournamentId: t.id }) : undefined }, ...(arena != null ? [{ label: arenaLabel(arena) }] : [])];
-  if (t.status === "FINISHED") return (<><Crumbs items={crumbs} /><Title t={t} arena={arena} /><Empty text="Este torneio foi encerrado." action={back} /></>);
+  if (t.status === "FINISHED") return (
+    <><Crumbs items={crumbs} /><Title t={t} arena={arena} /><Empty text="Este torneio foi encerrado." action={back} />
+      <div className="mt-3 text-center"><Link href={`/tournaments/${t.id}?aba=partidas`} className="inline-flex min-h-[44px] items-center px-4 rounded-xl bg-brand-red text-white font-bold">Ver partidas e VAR</Link></div></>
+  );
   if (t.status !== "IN_PROGRESS") return (<><Crumbs items={crumbs} /><Title t={t} arena={arena} /><Empty text="Este torneio ainda não começou: a arbitragem é liberada quando o organizador iniciar." action={back} /></>);
 
   // Matches of THIS tournament (and of this arena, at step 3), filtered by the
@@ -222,6 +228,82 @@ async function TournamentStep({ tab, tournamentId, arena, visible, session }: {
           {g.mine.length > 0 && <MatchGroup title="Minhas partidas atribuídas" rows={g.mine} me={me} onAir={onAir} t={t} returnTo={returnTo} highlight />}
           {g.others.length > 0 && <MatchGroup title="Outras partidas que posso arbitrar" rows={g.others} me={me} onAir={onAir} t={t} returnTo={returnTo} />}
         </>
+      )}
+    </>
+  );
+}
+
+// ── Past tournaments (review only): finished events this account may see ──
+const PAST_PAGE = 20;
+function pastHref(tab: JudgeTab, page = 0, q = "") {
+  const base = judgeHref({ tab });
+  const extra = [`ver=passados`, ...(page > 0 ? [`pg=${page}`] : []), ...(q ? [`q=${encodeURIComponent(q)}`] : [])].join("&");
+  return `${base}${base.includes("?") ? "&" : "?"}${extra}`;
+}
+function ActivePastSwitch({ tab, past }: { tab: JudgeTab; past: boolean }) {
+  return (
+    <div className="grid grid-cols-2 gap-2 mb-4" role="tablist" aria-label="Ativos ou passados">
+      <Link href={judgeHref({ tab })} role="tab" aria-selected={!past} className={`min-h-[44px] inline-flex items-center justify-center rounded-xl text-sm font-bold ${!past ? "bg-brand-red text-white" : "bg-card text-gray-300 border border-line"}`}>Ativos</Link>
+      <Link href={pastHref(tab)} role="tab" aria-selected={past} className={`min-h-[44px] inline-flex items-center justify-center rounded-xl text-sm font-bold ${past ? "bg-brand-red text-white" : "bg-card text-gray-300 border border-line"}`}>Passados</Link>
+    </div>
+  );
+}
+async function PastStep({ tab, community, visible, page, q }: { tab: JudgeTab; community: string; visible: Prisma.TournamentWhereInput; page: number; q: string }) {
+  // Same tabs and visibility rule as the active list; nothing here can be judged.
+  const kind: Prisma.TournamentWhereInput = tab === "teste" ? { isTest: true }
+    : tab === "beyencontro" ? { isTest: false, isOfficial: false }
+    : { isTest: false, isOfficial: true, OR: [{ communitySlug: community }, { isPartnership: true }] };
+  const where: Prisma.TournamentWhereInput = { AND: [{ status: "FINISHED" }, visible, kind, q.trim() ? { name: { contains: q.trim(), mode: "insensitive" } } : {}] };
+  const rows = await prisma.tournament.findMany({
+    where,
+    select: { id: true, name: true, startDate: true, communitySlug: true, isTest: true, isOfficial: true, _count: { select: { matches: true } } },
+    orderBy: [{ startDate: { sort: "desc", nulls: "last" } }, { createdAt: "desc" }, { id: "desc" }],
+    skip: page * PAST_PAGE, take: PAST_PAGE + 1,
+  });
+  const more = rows.length > PAST_PAGE;
+  const list = rows.slice(0, PAST_PAGE);
+  const TABS: { key: JudgeTab; label: string }[] = [{ key: "oficial", label: "Oficiais" }, { key: "beyencontro", label: "BeyEncontros" }, { key: "teste", label: "Teste" }];
+  return (
+    <>
+      <Crumbs items={[{ label: "Torneios", href: judgeHref({ tab }) }, { label: "Passados" }]} />
+      <ActivePastSwitch tab={tab} past />
+      <h1 className="text-xl font-bold text-white mb-1">Torneios passados</h1>
+      <p className="text-gray-500 text-sm mb-4">Somente consulta: partidas, resultados e os vídeos do VAR gravados neste aparelho.</p>
+      <div className="flex gap-2 mb-3" role="tablist" aria-label="Tipo de torneio">
+        {TABS.map((x) => (
+          <Link key={x.key} href={pastHref(x.key, 0, q)} role="tab" aria-selected={tab === x.key}
+            className={`flex-1 text-center min-h-[44px] inline-flex items-center justify-center px-1 rounded-xl text-sm font-bold ${tab === x.key ? "bg-[var(--accent)] text-black" : "bg-card text-gray-400 border border-line"}`}>{x.label}</Link>
+        ))}
+      </div>
+      <form method="get" action="/juiz" className="flex gap-2 mb-4" role="search">
+        <input type="hidden" name="ver" value="passados" />
+        {tab !== "oficial" && <input type="hidden" name="aba" value={tab} />}
+        <label htmlFor="busca-passados" className="sr-only">Buscar torneio pelo nome</label>
+        <input id="busca-passados" name="q" defaultValue={q} placeholder="Buscar pelo nome" className="flex-1 min-w-0 min-h-[44px] rounded-xl bg-card border border-line px-3 text-gray-100" />
+        <button type="submit" className="min-h-[44px] px-4 rounded-xl border border-line bg-card text-gray-200 font-bold">Buscar</button>
+      </form>
+      {list.length === 0 ? <Empty text={q ? "Nenhum torneio passado com esse nome." : "Nenhum torneio passado para consultar."} action={q ? { href: pastHref(tab), label: "Limpar busca" } : undefined} /> : (
+        <ul className="flex flex-col gap-3">
+          {list.map((t) => (
+            <li key={t.id} className="rounded-2xl border border-line bg-card p-4">
+              <div className="text-lg font-black text-white break-words">{t.name}</div>
+              <div className="mt-1 flex flex-wrap gap-1.5 text-[11px] font-bold">
+                <Chip>{(t.communitySlug ?? "—").toUpperCase()}</Chip><Chip>{tournamentKind(t)}</Chip><Chip>✓ Finalizado</Chip>
+              </div>
+              <div className="mt-1 text-xs text-gray-500">{t.startDate ? t.startDate.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }) : "Data não informada"} · {t._count.matches} partidas</div>
+              <Link href={`/tournaments/${t.id}?aba=partidas`} className="mt-3 w-full min-h-[48px] inline-flex items-center justify-center rounded-xl bg-brand-red text-white font-bold">
+                Ver partidas e VAR<span className="sr-only"> · {t.name}</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+      {(page > 0 || more) && (
+        <nav aria-label="Páginas" className="mt-4 flex justify-between gap-2">
+          {page > 0 ? <Link href={pastHref(tab, page - 1, q)} className="min-h-[44px] inline-flex items-center px-4 rounded-xl border border-line text-gray-200 font-bold">← Anteriores</Link> : <span />}
+          <span className="self-center text-xs text-gray-500">Página {page + 1}</span>
+          {more ? <Link href={pastHref(tab, page + 1, q)} className="min-h-[44px] inline-flex items-center px-4 rounded-xl border border-line text-gray-200 font-bold">Mais antigos →</Link> : <span />}
+        </nav>
       )}
     </>
   );

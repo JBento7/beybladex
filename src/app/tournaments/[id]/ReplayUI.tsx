@@ -18,6 +18,13 @@ import { canShareFile, downloadFile, prepareFile, shareFile, type PreparedFile }
 import type { ReplayRecorder } from "@/lib/client/useReplayRecorder";
 import type { CameraControls } from "@/lib/client/useCameraControls";
 
+/**
+ * What the player and "Salvar no celular" need from storage. The live
+ * scoreboard passes its recorder; a past tournament's "Vídeos do VAR" passes
+ * a read-only library (useLocalClipLibrary) with no camera at all.
+ */
+export type ClipOps = Pick<ReplayRecorder, "blobOf" | "noteFileDims" | "markKept" | "deleteMany" | "markExported">;
+
 const recs = (n: number) => (n === 1 ? "a gravação" : `as ${n} gravações`);
 const STORAGE_MSG = "Os vídeos ficam no armazenamento deste navegador. Limpar os dados do site ou ações do navegador podem removê-los.";
 
@@ -149,7 +156,7 @@ export function ReplayBar({ r, cam, onCameraMode, onVideos, onSettings, onReview
  * time; the VAR copy is kept until "Descartar cópia do VAR".
  */
 export function SaveToPhone({ clip, r, tournamentName, onDiscarded, compact = false }: {
-  clip: ClipMeta; r: ReplayRecorder; tournamentName: string | null; onDiscarded?: () => void; compact?: boolean;
+  clip: ClipMeta; r: ClipOps; tournamentName: string | null; onDiscarded?: () => void; compact?: boolean;
 }) {
   const [phase, setPhase] = useState<"idle" | "preparing" | "ready" | "done">("idle");
   const [msg, setMsg] = useState<string | null>(null);
@@ -252,9 +259,15 @@ export function CameraStartPrompt({ message, onWithout, onRetry, onCancel }: { m
  * remounted, so time, speed and play state are kept. The file is shown as it
  * is (object-fit: contain, black bars): no rotation is assumed.
  */
-export function ReplayPlayer({ clip, r, onClose, inline = false, tournamentName = null }: {
-  clip: ClipMeta; r: ReplayRecorder; matchTitle?: string; onClose: () => void;
+export function ReplayPlayer({ clip, r, onClose, inline = false, tournamentName = null, closeLabel = "● Voltar ao vivo", confirmDiscard = false, title }: {
+  clip: ClipMeta; r: ClipOps; matchTitle?: string; onClose: () => void;
   inline?: boolean; tournamentName?: string | null;
+  /** "Fechar" when reviewing a past tournament (there is no live match to go back to). */
+  closeLabel?: string;
+  /** Ask before discarding (history review). */
+  confirmDiscard?: boolean;
+  /** Extra line in the header, e.g. the players. */
+  title?: string;
 }) {
   const vRef = useRef<HTMLVideoElement>(null);
   const [url, setUrl] = useState<string | null>(null);
@@ -313,7 +326,9 @@ export function ReplayPlayer({ clip, r, onClose, inline = false, tournamentName 
     if (!isFs()) { await requestFullscreen("usuario"); weEnteredFs.current = isFs(); }
   };
   const close = () => { v()?.pause(); onClose(); };
-  const discard = async () => { setBusy(true); v()?.pause(); try { await r.deleteMany([clip.id]); } finally { setBusy(false); onClose(); } };
+  const discard = async () => {
+    if (confirmDiscard && !window.confirm("Descartar este vídeo do VAR? Remove só o arquivo guardado neste aparelho; a partida não muda e cópias já salvas no celular não são apagadas.")) return;
+    setBusy(true); v()?.pause(); try { await r.deleteMany([clip.id]); } finally { setBusy(false); onClose(); } };
   const keep = async () => { setBusy(true); try { await r.markKept(clip.id, clip.status !== "KEPT"); } finally { setBusy(false); onClose(); } };
 
   const shape = dims ? shapeOf(dims.w, dims.h) : "desconhecido";
@@ -358,12 +373,12 @@ export function ReplayPlayer({ clip, r, onClose, inline = false, tournamentName 
       <div className="shrink-0 h-11 flex items-center gap-1.5 px-1.5 mt-[env(safe-area-inset-top)] bg-[#151B23] border-b border-line">
         <b className="text-sm font-black tracking-wide text-[#38BDF8] whitespace-nowrap">VAR · REPLAY</b>
         <span className="min-w-0 truncate text-[12px] text-gray-300 lbl-rp-info">
-          {info}{shape === "vertical" ? " · vídeo vertical" : ""}
+          {title ? `${title} · ` : ""}{info}{shape === "vertical" ? " · vídeo vertical" : ""}
         </span>
         {zoomMode && <span className="min-w-0 truncate text-[11px] text-amber-200">zoom: parte da imagem pode ficar fora da tela</span>}
         <span className="flex-1" />
         <button type="button" onClick={toggleExpand} aria-pressed={expanded} aria-label={expanded ? "Sair da tela cheia" : "Tela cheia"} className={sb}>{expanded ? "⤡" : "⛶"}<span className="hidden sm:inline ml-1">{expanded ? "Sair" : "Tela cheia"}</span></button>
-        <button type="button" onClick={close} className="shrink-0 min-h-[44px] px-2.5 rounded-lg bg-brand-yellow text-black text-sm font-black whitespace-nowrap">● Voltar ao vivo</button>
+        <button type="button" onClick={close} className="shrink-0 min-h-[44px] px-2.5 rounded-lg bg-brand-yellow text-black text-sm font-black whitespace-nowrap">{closeLabel}</button>
       </div>
 
       {/* 2. flexible video area: all the remaining height */}

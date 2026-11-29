@@ -9,7 +9,7 @@ import { EmptyState } from "@/components/ui/States";
 import EventCover from "@/components/EventCover";
 import { formatEventDate, formatMoney, hasWallTime } from "@/lib/format";
 import { COMMUNITY_LIST, communityOf } from "@/lib/communities";
-import { parseStatus, parseLiga, type StatusFilter } from "@/lib/tournamentFilters";
+import { parseStatus, parseLiga, statusParam, tabOfStatus, type ListTab, type StatusFilter } from "@/lib/tournamentFilters";
 import type { TournamentListItem, TournamentListPage } from "@/lib/tournamentList";
 
 type Tournament = TournamentListItem;
@@ -19,13 +19,14 @@ type Tournament = TournamentListItem;
 //    page's "Próximos campeonatos" button opens;
 //  - "inscricoes": only the ones taking sign-ups now (REGISTRATION);
 //  - "andamento" (IN_PROGRESS) and "anteriores" (FINISHED).
+// "Situação" inside the "Ativos" tab; "Passados" is its own tab.
 const STATUS_FILTERS: { key: StatusFilter; label: string }[] = [
-  { key: "todos", label: "Todos" },
+  { key: "ativos", label: "Todos os ativos" },
   { key: "proximos", label: "Próximos" },
   { key: "inscricoes", label: "Inscrições abertas" },
   { key: "andamento", label: "Em andamento" },
-  { key: "anteriores", label: "Anteriores" },
 ];
+const LABEL: Partial<Record<StatusFilter, string>> = { anteriores: "Passados" };
 // Display order of the sections when "Todos" is selected.
 const SECTIONS: { key: string; label: string; statuses: string[] }[] = [
   { key: "andamento", label: "Em andamento", statuses: ["IN_PROGRESS"] },
@@ -41,7 +42,7 @@ const OFFICIAL_CHANNEL_LABEL = process.env.NEXT_PUBLIC_OFFICIAL_CHANNEL_LABEL ||
 
 export default function TournamentList({
   initial,
-  initialStatus = "todos",
+  initialStatus = "ativos",
   initialLiga = "todas",
   initialQuery = "",
 }: {
@@ -64,7 +65,7 @@ export default function TournamentList({
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const set = (k: string, v: string, def: string) => (v && v !== def ? params.set(k, v) : params.delete(k));
-    set("status", status, "todos");
+    set("status", statusParam(status), "ativos");
     set("liga", liga, "todas");
     set("q", query.trim(), "");
     const qs = params.toString();
@@ -110,11 +111,13 @@ export default function TournamentList({
   useEffect(() => () => abortRef.current?.abort(), []);
 
   const counts = data.counts;
-  const current = STATUS_FILTERS.find((f) => f.key === status)!;
+  const tab: ListTab = tabOfStatus(status);
+  const currentLabel = STATUS_FILTERS.find((f) => f.key === status)?.label ?? LABEL[status] ?? "";
   const filtered = data.items;
   const total = counts[status];
-  const anyFilter = status !== "todos" || liga !== "todas" || query.trim() !== "";
-  const clearAll = () => { setStatus("todos"); setLiga("todas"); setQuery(""); };
+  // Clearing keeps the tab: "Passados" stays on past events.
+  const anyFilter = (tab === "ativos" && status !== "ativos") || liga !== "todas" || query.trim() !== "";
+  const clearAll = () => { setStatus(tab === "passados" ? "anteriores" : "ativos"); setLiga("todas"); setQuery(""); };
 
   // Back from a tournament page: restore where the visitor was in the list.
   useEffect(() => {
@@ -132,7 +135,21 @@ export default function TournamentList({
 
   return (
     <div>
-      <div className="grid gap-4 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)] mb-4">
+      <div role="tablist" aria-label="Torneios ativos ou passados" className="flex gap-2 mb-5">
+        {([["ativos", "Ativos", counts.ativos], ["passados", "Passados", counts.anteriores]] as const).map(([k, label, n]) => (
+          <button
+            key={k}
+            type="button"
+            role="tab"
+            aria-selected={tab === k}
+            onClick={() => { if (tab !== k) setStatus(k === "passados" ? "anteriores" : "ativos"); }}
+            className={`flex-1 sm:flex-none min-h-12 px-6 rounded-ctl text-body font-bold border transition-colors ${tab === k ? "bg-brand-red text-white border-brand-red" : "bg-field text-fg-2 border-line hover:border-fg-3"}`}
+          >
+            {label} <span className={tab === k ? "text-white/80" : "text-fg-3"}>({n})</span>
+          </button>
+        ))}
+      </div>
+      <div className={`grid gap-4 mb-4 ${tab === "ativos" ? "md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)]" : "md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]"}`}>
         <div>
           <label htmlFor="busca-torneios" className="block text-small font-semibold text-fg mb-1.5">Buscar</label>
           <div className="relative">
@@ -142,13 +159,13 @@ export default function TournamentList({
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Nome, local ou organizador"
+              placeholder={tab === "passados" ? "Nome do torneio, local ou organizador" : "Nome, local ou organizador"}
               autoComplete="off"
               className={`${fieldCls} pl-10`}
             />
           </div>
         </div>
-        <div className="grid grid-cols-2 gap-4 md:contents">
+        <div className={`grid gap-4 md:contents ${tab === "ativos" ? "grid-cols-2" : "grid-cols-1"}`}>
           <div>
             <label htmlFor="filtro-liga" className="block text-small font-semibold text-fg mb-1.5">Liga</label>
             <select id="filtro-liga" value={liga} onChange={(e) => setLiga(parseLiga(e.target.value))} className={fieldCls}>
@@ -156,21 +173,21 @@ export default function TournamentList({
               {COMMUNITY_LIST.map((c) => <option key={c.slug} value={c.slug}>{c.name}</option>)}
             </select>
           </div>
-          <div>
+          {tab === "ativos" && <div>
             <label htmlFor="filtro-status" className="block text-small font-semibold text-fg mb-1.5">Situação</label>
             <select id="filtro-status" value={status} onChange={(e) => setStatus(parseStatus(e.target.value))} className={fieldCls}>
               {STATUS_FILTERS.map((f) => (
                 <option key={f.key} value={f.key}>{f.label} ({counts[f.key]})</option>
               ))}
             </select>
-          </div>
+          </div>}
         </div>
       </div>
 
       <div className="flex flex-wrap items-center gap-3 mb-6 min-h-11">
         <p className="text-small text-fg-2" aria-live="polite">
           {total} torneio{total === 1 ? "" : "s"}
-          {status !== "todos" && <> · <strong className="text-fg">{current.label}</strong></>}
+          {status !== "ativos" && currentLabel && <> · <strong className="text-fg">{currentLabel}</strong></>}
           {liga !== "todas" && <> · <strong className="text-fg">{communityOf(liga).name}</strong></>}
           {query.trim() && <> · busca “{query.trim()}”</>}
         </p>
@@ -198,7 +215,7 @@ export default function TournamentList({
             title="Ainda não há próximos campeonatos anunciados."
             actions={
               <>
-                <Button variant="primary" onClick={() => setStatus("anteriores")}>Ver torneios anteriores</Button>
+                <Button variant="primary" onClick={() => setStatus("anteriores")}>Ver torneios passados</Button>
                 {OFFICIAL_CHANNEL_URL && (
                   <a href={OFFICIAL_CHANNEL_URL} target="_blank" rel="noopener noreferrer" className={buttonClass("secondary")}>{OFFICIAL_CHANNEL_LABEL}</a>
                 )}
@@ -210,13 +227,13 @@ export default function TournamentList({
         ) : (
           <EmptyState
             icon={Search}
-            title="Nenhum torneio encontrado com esses filtros."
+            title={tab === "passados" && !anyFilter ? "Nenhum torneio finalizado ainda." : "Nenhum torneio encontrado com esses filtros."}
             actions={<Button variant="primary" onClick={clearAll}>Limpar filtros</Button>}
           >
             Tente outra busca, outra liga ou outra situação.
           </EmptyState>
         )
-      ) : status === "todos" ? (
+      ) : status === "ativos" || status === "todos" ? (
         <div className="space-y-8">
           {SECTIONS.map((s) => {
             const list = filtered.filter((t) => s.statuses.includes(t.status));
@@ -240,7 +257,7 @@ export default function TournamentList({
         <div className="mt-8 flex flex-col items-center gap-2">
           <p className="text-small text-fg-3">Mostrando {filtered.length} de {total}</p>
           <Button variant="secondary" onClick={() => load(data.page + 1, { status, liga, q: query.trim() })} disabled={loading !== null}>
-            {loading === "more" ? "Carregando…" : status === "todos" ? "Carregar mais torneios anteriores" : "Carregar mais"}
+            {loading === "more" ? "Carregando…" : tab === "passados" ? "Carregar mais torneios passados" : "Carregar mais"}
           </Button>
         </div>
       )}
@@ -274,7 +291,7 @@ function TournamentCard({ t, onOpen }: { t: Tournament; onOpen: () => void }) {
   const href = `/tournaments/${t.id}`;
   const primary =
     t.status === "IN_PROGRESS" ? { label: "Acompanhar", href: `${href}?aba=partidas` }
-      : t.status === "FINISHED" ? { label: "Ver resultados", href: `${href}?aba=classificacao` }
+      : t.status === "FINISHED" ? { label: "Ver partidas e VAR", href: `${href}?aba=partidas` }
       : t.isJoined ? { label: "Ver minha inscrição", href: `${href}?aba=resumo` }
       : t.status === "REGISTRATION" && t.canJoin ? { label: "Inscrever-se", href: `${href}?aba=resumo` }
       : null;
@@ -307,13 +324,13 @@ function TournamentCard({ t, onOpen }: { t: Tournament; onOpen: () => void }) {
         {t.description && <p className="text-small text-fg-2 line-clamp-2 break-anywhere">{t.description}</p>}
         <div className="mt-auto flex flex-wrap items-center gap-2 pt-2">
           {primary && (
-            <ButtonLink href={primary.href} onClick={onOpen} variant={t.status === "FINISHED" ? "secondary" : "primary"} size="sm" className="flex-1">
+            <ButtonLink href={primary.href} onClick={onOpen} variant="primary" size="sm" className="flex-1">
               {primary.label}<span className="sr-only">: {t.name}</span>
             </ButtonLink>
           )}
-          {(!primary || t.status === "REGISTRATION") && (
-            <ButtonLink href={href} onClick={onOpen} variant="secondary" size="sm" className="flex-1">
-              Ver detalhes<span className="sr-only"> de {t.name}</span>
+          {(!primary || t.status === "REGISTRATION" || t.status === "FINISHED") && (
+            <ButtonLink href={t.status === "FINISHED" ? `${href}?aba=classificacao` : href} onClick={onOpen} variant="secondary" size="sm" className="flex-1">
+              {t.status === "FINISHED" ? "Resultados" : "Ver detalhes"}<span className="sr-only"> de {t.name}</span>
             </ButtonLink>
           )}
           <ShareButton url={href} title={t.name} className="w-11 h-11 !rounded-ctl !bg-field border border-line" />

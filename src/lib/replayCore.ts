@@ -304,3 +304,45 @@ export const EXPORT_MESSAGE: Record<ExportResult, string> = {
 };
 /** Only a known success marks the clip as exported. */
 export const exportSucceeded = (r: ExportResult) => r === "shared" || r === "download_started";
+
+
+// ── Past tournaments: "Vídeos do VAR" (docs/TORNEIOS-PASSADOS.md) ──
+export type LocalClipState = "ok" | "unavailable";
+/**
+ * A clip is playable only when its metadata says it finished with video AND
+ * the blocks are really on this device. Missing/incomplete → "unavailable"
+ * (never "deleted": an empty answer proves nothing about other devices).
+ */
+export function localClipState(c: { status: ClipStatus; chunks: number; sizeBytes: number }, storedChunks: number | undefined): LocalClipState {
+  if (c.status === "RECORDING") return "unavailable";
+  if (!c.chunks || !c.sizeBytes || storedChunks == null || storedChunks < c.chunks) return "unavailable";
+  return "ok";
+}
+
+/** Clips kept for review first, then newest; optionally one match only. */
+export function libraryList<T extends { matchId: string; status: ClipStatus; createdAt: number }>(clips: T[], matchId?: string | null): T[] {
+  return clips
+    .filter((c) => !matchId || c.matchId === matchId)
+    .sort((a, b) => Number(b.status === "KEPT") - Number(a.status === "KEPT") || b.createdAt - a.createdAt);
+}
+
+/** Tags shown on a clip: Reduel (annulled attempt or a later attempt) and interrupted recordings. */
+export function clipTags(c: { voided?: boolean; attempt?: number; status: ClipStatus; endReason?: string | null }): string[] {
+  const out: string[] = [];
+  if (c.voided) out.push("Reduel · tentativa anulada");
+  else if ((c.attempt ?? 1) > 1) out.push("Após Reduel");
+  if (c.status === "INTERRUPTED" || (c.endReason && c.endReason !== "limit")) out.push("Gravação interrompida");
+  if (c.status === "KEPT") out.push("Conferir depois");
+  return out;
+}
+
+export const VAR_LIBRARY_TEXT = {
+  intro: "Os vídeos do VAR ficam somente no aparelho e navegador em que foram gravados.",
+  empty: "Nenhum vídeo deste torneio foi encontrado neste dispositivo. Se você gravou em outro aparelho ou navegador, acesse por ele.",
+  emptyMatch: "Nenhum vídeo desta partida foi encontrado neste dispositivo. Se você gravou em outro aparelho ou navegador, acesse por ele.",
+  unavailable: "Este vídeo não está disponível para reprodução.",
+  loading: "Carregando vídeos…",
+  failed: "Não foi possível acessar o armazenamento deste navegador.",
+  noAccount: "Entre com a conta que fez as gravações para ver os vídeos deste aparelho.",
+  storage: "Limpar os dados do site ou ações de armazenamento do navegador podem remover estes arquivos. Cópias que você salvou no celular não são afetadas.",
+} as const;

@@ -56,6 +56,7 @@ export function canSeeDraft(session: Session | null, t: { organizerId: string; c
 
 const STATUS_OF: Record<StatusFilter, TournamentStatus[] | null> = {
   todos: null,
+  ativos: ["IN_PROGRESS", "REGISTRATION", "DRAFT"],
   proximos: ["REGISTRATION", "DRAFT"],
   inscricoes: ["REGISTRATION"],
   andamento: ["IN_PROGRESS"],
@@ -102,7 +103,7 @@ export async function listTournaments(opts: {
   };
 
   const statuses = STATUS_OF[status];
-  const upcoming = status === "proximos" || status === "inscricoes";
+  const upcoming = status === "proximos" || status === "inscricoes" || status === "ativos";
   const pagedWhere: Prisma.TournamentWhereInput = { AND: [base, { status: { in: statuses ?? ["FINISHED"] } }] };
 
   const [byStatus, rows, active] = await Promise.all([
@@ -119,6 +120,7 @@ export async function listTournaments(opts: {
   const n = (s: TournamentStatus) => byStatus.find((g) => g.status === s)?._count._all ?? 0;
   const counts: Record<StatusFilter, number> = {
     todos: byStatus.reduce((a, g) => a + g._count._all, 0),
+    ativos: n("IN_PROGRESS") + n("REGISTRATION") + n("DRAFT"),
     proximos: n("REGISTRATION") + n("DRAFT"),
     inscricoes: n("REGISTRATION"),
     andamento: n("IN_PROGRESS"),

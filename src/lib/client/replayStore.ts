@@ -13,7 +13,10 @@
 import { visibleTo, type ClipMeta } from "@/lib/replayCore";
 
 const DB_NAME = "lbl-replays";
-const DB_VERSION = 2; // v2: camera setup per account+camera, arena reference photo
+// v2: camera setup per account+camera, arena reference photo.
+// v3: index clips by account + tournament (past tournaments' "Vídeos do VAR").
+// Upgrades only ADD stores/indexes: no clip or video block is ever removed.
+const DB_VERSION = 3;
 const CAMCFG = "camConfig";
 const REFS = "arenaRefs";
 const CLIPS = "clips";
@@ -46,14 +49,14 @@ function openDb(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise;
   dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
     if (!replayStorageSupported()) { reject(new Error("IndexedDB indisponível")); return; }
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    let req: IDBOpenDBRequest;
+    try { req = indexedDB.open(DB_NAME, DB_VERSION); } catch (e) { reject(e); return; }
     req.onupgradeneeded = () => {
       const db = req.result;
-      if (!db.objectStoreNames.contains(CLIPS)) {
-        const s = db.createObjectStore(CLIPS, { keyPath: "id" });
-        s.createIndex("owner", "ownerId");
-        s.createIndex("owner_match", ["ownerId", "matchId"]);
-      }
+      const clips = db.objectStoreNames.contains(CLIPS) ? req.transaction!.objectStore(CLIPS) : db.createObjectStore(CLIPS, { keyPath: "id" });
+      if (!clips.indexNames.contains("owner")) clips.createIndex("owner", "ownerId");
+      if (!clips.indexNames.contains("owner_match")) clips.createIndex("owner_match", ["ownerId", "matchId"]);
+      if (!clips.indexNames.contains("owner_tournament")) clips.createIndex("owner_tournament", ["ownerId", "tournamentId"]);
       if (!db.objectStoreNames.contains(CHUNKS)) db.createObjectStore(CHUNKS, { keyPath: ["clipId", "seq"] });
       if (!db.objectStoreNames.contains(CAMCFG)) db.createObjectStore(CAMCFG, { keyPath: "key" });
       if (!db.objectStoreNames.contains(REFS)) db.createObjectStore(REFS, { keyPath: "key" });
@@ -66,6 +69,8 @@ function openDb(): Promise<IDBDatabase> {
     req.onerror = () => { dbPromise = null; reject(req.error); };
     req.onblocked = () => { dbPromise = null; reject(new Error("Armazenamento local bloqueado por outra aba.")); };
   });
+  // A failed open (thrown, refused, blocked) is never cached: "Tentar novamente" opens again.
+  dbPromise.catch(() => { dbPromise = null; });
   return dbPromise;
 }
 
@@ -135,6 +140,29 @@ export async function listClips(ownerId: string, matchId?: string): Promise<Clip
     : await reqP(store.index("owner").getAll(ownerId))) as ClipMeta[];
   const device = localDeviceId();
   return rows.filter((c) => visibleTo(c, ownerId, device)).sort((a, b) => b.createdAt - a.createdAt);
+}
+
+/**
+ * Metadata only (no video is read) of this account's clips of one tournament
+ * on this device, newest first. Never another account's: the index is keyed
+ * by the account, and visibleTo also checks the device.
+ */
+export async function listClipsByTournament(ownerId: string, tournamentId: string): Promise<ClipMeta[]> {
+  if (!ownerId || !tournamentId) return [];
+  const db = await openDb();
+  const rows = (await reqP(db.transaction(CLIPS).objectStore(CLIPS).index("owner_tournament").getAll([ownerId, tournamentId]))) as ClipMeta[];
+  const device = localDeviceId();
+  return rows.filter((c) => visibleTo(c, ownerId, device)).sort((a, b) => b.createdAt - a.createdAt);
+}
+
+/** How many video blocks are really stored for each clip (counts keys; never reads a video). */
+export async function storedChunkCounts(ids: string[]): Promise<Record<string, number>> {
+  if (!ids.length) return {};
+  const db = await openDb();
+  const store = db.transaction(CHUNKS).objectStore(CHUNKS);
+  const out: Record<string, number> = {};
+  await Promise.all(ids.map(async (id) => { out[id] = await reqP(store.count(chunkRange(id))); }));
+  return out;
 }
 
 /** Deletes clips and their video blocks for good. */
