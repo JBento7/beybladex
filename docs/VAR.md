@@ -213,3 +213,52 @@
 - **App instalado:** usa o mesmo mecanismo do navegador que o instalou.
 - **iPhone (Safari):** compartilha o arquivo; "Salvar vídeo" na lista coloca na Fototeca.
 - **Formato:** o Chrome no Android grava MP4/H.264 (versões recentes) ou WebM. Alguns editores e a Galeria antiga podem não abrir WebM; nesse caso o arquivo precisa ser convertido fora do site.
+
+## 9. Replay em tela cheia: vídeo maior (S20 FE)
+
+**Causa:** no S20 FE deitado, em tela cheia (915×412), quem consumia a altura era o próprio player. O arquivo é horizontal (640×360).
+
+- O cabeçalho tinha informações que podiam quebrar a linha.
+- Os controles ocupavam **três linhas** (−1 s, −0,2 s, ▶, +0,2 s, +1 s, velocidade, descartar, manter e salvar).
+- Havia um texto de ajuda fixo.
+
+Resultado: a área do vídeo ficava com **48% da altura**, e a imagem aparecia com **352×198 px**.
+
+**Correção:**
+
+- **Três regiões:**
+  - cabeçalho de uma linha (44 px);
+  - área de vídeo flexível (`flex-1`, `min-h-0`, `min-w-0`), com o vídeo em `width/height: 100%` e `object-fit: contain` sobre fundo preto;
+  - controles em **duas linhas no máximo**.
+- **Container em tela cheia:** `100dvh` (com recuo para `100vh`), largura total e áreas seguras respeitadas. O replay não herda o `max-width` do placar.
+- **Cabeçalho:** em paisagem baixa mostra só "VAR · REPLAY", com "⤡ Sair" e "● Voltar ao vivo". Set, batalha e tentativa ficam em "⋯ → Informações".
+- **Linha 1:** tempo, barra de progresso e duração.
+- **Linha 2:** −0,2 s, ▶/❚❚, +0,2 s, velocidade, "🔍 Ampliar" e "⋯". Todos com 44 px no mínimo.
+- **Menu "⋯":**
+  - −1 s e +1 s;
+  - "Manter vídeo para conferir depois";
+  - "📲 Salvar no celular";
+  - "✓ Tudo certo — descartar vídeo";
+  - Informações (set, batalha, tentativa, tamanho do arquivo e formato);
+  - Ajuda (câmera lenta, passos aproximados, zoom).
+  - O menu abre **sobre a área do vídeo**, nunca sobre o cabeçalho ou os controles.
+- **"🔍 Ampliar":**
+  - zoom só de exibição: pinça, arrastar, ＋/－ e "Restaurar enquadramento", com o aviso de que parte da imagem pode ficar fora da tela;
+  - "Ajustar" volta ao quadro inteiro, que é o padrão;
+  - o arquivo e a exportação não mudam.
+
+**Medição com o mesmo vídeo** (Chromium, câmera simulada):
+
+| Tela (deitado, tela cheia) | Antes | Depois |
+|---|---|---|
+| 915×412 (dimensões do S20 FE/A53) | vídeo 48% da altura, imagem 352×198, 3 linhas | vídeo **69%**, imagem **507×285** (~2× a área), **2 linhas** |
+| 780×360 (dimensões do S25) | — | vídeo 65%, imagem 414×233, 2 linhas |
+
+**Comportamento conferido:**
+
+- velocidade (0,25×) e tempo mantidos ao entrar em tela cheia;
+- zoom aplicado e restaurado;
+- "Voltar ao vivo" sem reabrir a câmera e com os pontos preservados;
+- exportação pelo menu "⋯" igual à de antes;
+- sem erros.
+- **Ainda não testado** nos aparelhos reais.

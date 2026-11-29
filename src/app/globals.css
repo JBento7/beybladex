@@ -171,3 +171,9 @@ button:disabled, [aria-disabled="true"] { cursor: not-allowed; }
 @media (prefers-reduced-motion: reduce) {
   .lbl-cam *, .lbl-cam *::before, .lbl-cam *::after { animation: none !important; transition: none !important; }
 }
+
+/* VAR replay: in a short landscape screen the header keeps only "VAR · REPLAY"
+   and its buttons (set/battle/attempt stay in "⋯ → Informações"). */
+@media (orientation: landscape) and (max-height: 520px) {
+  .lbl-rp-info { display: none; }
+}

@@ -317,55 +317,116 @@ export function ReplayPlayer({ clip, r, onClose, inline = false, tournamentName 
   const keep = async () => { setBusy(true); try { await r.markKept(clip.id, clip.status !== "KEPT"); } finally { setBusy(false); onClose(); } };
 
   const shape = dims ? shapeOf(dims.w, dims.h) : "desconhecido";
+  const info = `Set ${clip.setNumber} · Batalha ${clip.battle} · Tentativa ${clip.attempt ?? 1}`;
+
+  // ── "Ampliar": Ajustar (whole frame, default) / Zoom (display only; the file
+  // and the export are never changed). Pinch + drag on the picture.
+  const [zoomMode, setZoomMode] = useState(false);
+  const [zv, setZv] = useState({ k: 1, x: 0, y: 0 });
+  const pts = useRef(new Map<number, { x: number; y: number }>());
+  const gesture = useRef<{ d: number; k: number; cx: number; cy: number; x: number; y: number } | null>(null);
+  const resetZoom = () => setZv({ k: 1, x: 0, y: 0 });
+  const onPtrDown = (e: React.PointerEvent) => {
+    if (!zoomMode || (e.target as HTMLElement).closest("button")) return; // zoom buttons keep their taps
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    pts.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const ps = [...pts.current.values()];
+    const cx = ps.reduce((q, p) => q + p.x, 0) / ps.length, cy = ps.reduce((q, p) => q + p.y, 0) / ps.length;
+    const d = ps.length > 1 ? Math.hypot(ps[0].x - ps[1].x, ps[0].y - ps[1].y) : 0;
+    gesture.current = { d, k: zv.k, cx, cy, x: zv.x, y: zv.y };
+  };
+  const onPtrMove = (e: React.PointerEvent) => {
+    if (!zoomMode || !pts.current.has(e.pointerId) || !gesture.current) return;
+    pts.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const g = gesture.current, ps = [...pts.current.values()];
+    const cx = ps.reduce((q, p) => q + p.x, 0) / ps.length, cy = ps.reduce((q, p) => q + p.y, 0) / ps.length;
+    const k = ps.length > 1 && g.d > 0 ? Math.min(5, Math.max(1, g.k * (Math.hypot(ps[0].x - ps[1].x, ps[0].y - ps[1].y) / g.d))) : g.k;
+    setZv({ k, x: g.x + (cx - g.cx), y: g.y + (cy - g.cy) });
+  };
+  const onPtrUp = (e: React.PointerEvent) => { pts.current.delete(e.pointerId); gesture.current = null; if (pts.current.size) onPtrDown(e); };
+  const stepZoom = (f: number) => setZv((z) => ({ ...z, k: Math.min(5, Math.max(1, z.k * f)) }));
+
+  const [menu, setMenu] = useState(false);
   const root = expanded
-    ? "fixed inset-0 z-[80]"
-    : inline ? "absolute inset-0 z-20" : "fixed inset-0 z-[60]";
-  const sb = "min-h-[44px] min-w-[44px] px-2 rounded-lg border border-line text-sm font-bold text-white disabled:opacity-40";
+    // full player (video + controls) on the whole screen, safe areas respected
+    ? "fixed inset-0 z-[80] w-full h-screen h-[100dvh]"
+    : inline ? "absolute inset-0 z-20" : "fixed inset-0 z-[60] h-screen h-[100dvh]";
+  const sb = "min-h-[44px] min-w-[44px] px-1.5 rounded-lg border border-line text-sm font-bold text-white disabled:opacity-40 shrink-0";
   return (
-    <div className={`${root} bg-black flex flex-col`} role="dialog" aria-modal={!inline || expanded} aria-label="VAR · Replay">
-      <div className="shrink-0 flex items-center gap-2 px-2 pt-[max(0.25rem,env(safe-area-inset-top))] pb-1 bg-[#151B23] border-b border-line">
+    <div className={`${root} bg-black flex flex-col overflow-hidden pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]`} role="dialog" aria-modal={!inline || expanded} aria-label="VAR · Replay">
+      {/* 1. compact header: one line */}
+      <div className="shrink-0 h-11 flex items-center gap-1.5 px-1.5 mt-[env(safe-area-inset-top)] bg-[#151B23] border-b border-line">
         <b className="text-sm font-black tracking-wide text-[#38BDF8] whitespace-nowrap">VAR · REPLAY</b>
-        <span className="flex-1 min-w-0 truncate text-[13px] text-gray-200">
-          {`Set ${clip.setNumber} · Batalha ${clip.battle} · Tentativa ${clip.attempt ?? 1}`}{clip.voided ? " · anulada (Reduel)" : ""}{clip.status === "INTERRUPTED" ? " · interrompido" : ""}
-          {shape === "vertical" && <span className="ml-1 text-amber-200">· vídeo vertical</span>}
+        <span className="min-w-0 truncate text-[12px] text-gray-300 lbl-rp-info">
+          {info}{shape === "vertical" ? " · vídeo vertical" : ""}
         </span>
-        <button type="button" onClick={toggleExpand} aria-pressed={expanded} className={sb}>{expanded ? "⤡ Sair da tela cheia" : "⛶ Tela cheia"}</button>
-        <button type="button" onClick={close} className="min-h-[44px] px-3 rounded-lg bg-brand-yellow text-black text-sm font-black whitespace-nowrap">● Voltar ao vivo</button>
+        {zoomMode && <span className="min-w-0 truncate text-[11px] text-amber-200">zoom: parte da imagem pode ficar fora da tela</span>}
+        <span className="flex-1" />
+        <button type="button" onClick={toggleExpand} aria-pressed={expanded} aria-label={expanded ? "Sair da tela cheia" : "Tela cheia"} className={sb}>{expanded ? "⤡" : "⛶"}<span className="hidden sm:inline ml-1">{expanded ? "Sair" : "Tela cheia"}</span></button>
+        <button type="button" onClick={close} className="shrink-0 min-h-[44px] px-2.5 rounded-lg bg-brand-yellow text-black text-sm font-black whitespace-nowrap">● Voltar ao vivo</button>
       </div>
-      <div className="flex-1 min-h-0 flex items-center justify-center bg-black">
-        {loadErr ? <p className="text-red-300 text-sm px-4 text-center">{loadErr}</p> : url ? (
+
+      {/* 2. flexible video area: all the remaining height */}
+      <div className="relative flex-1 min-h-0 min-w-0 bg-black overflow-hidden touch-none"
+        onPointerDown={onPtrDown} onPointerMove={onPtrMove} onPointerUp={onPtrUp} onPointerCancel={onPtrUp}>
+        {loadErr ? <p className="absolute inset-0 grid place-items-center text-red-300 text-sm px-4 text-center">{loadErr}</p> : url ? (
           <video
-            ref={vRef} src={url} playsInline muted preload="auto" className="w-full h-full object-contain"
+            ref={vRef} src={url} playsInline muted preload="auto"
+            className="absolute inset-0 w-full h-full object-contain"
+            style={zoomMode ? { transform: `translate(${zv.x}px, ${zv.y}px) scale(${zv.k})`, transformOrigin: "center" } : undefined}
             onLoadedMetadata={onMeta} onTimeUpdate={(e) => setT(e.currentTarget.currentTime)} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)}
             onError={() => setLoadErr(clip.status === "INTERRUPTED" ? "Este trecho foi interrompido e o vídeo ficou incompleto: este navegador não consegue reproduzi-lo." : "Este navegador não consegue reproduzir este vídeo.")}
           />
-        ) : <p className="text-gray-400 text-sm">Carregando vídeo…</p>}
+        ) : <p className="absolute inset-0 grid place-items-center text-gray-400 text-sm">Carregando vídeo…</p>}
+        {menu && (
+          <div role="dialog" aria-label="Opções do replay" className="absolute right-1 top-1 bottom-1 z-10 w-[min(340px,calc(100%-8px))] overflow-y-auto overscroll-contain rounded-xl border border-line bg-[#151B23] p-2 grid gap-1.5 content-start shadow-xl">
+            <div className="flex gap-1.5">
+              <button type="button" onClick={() => seek(t - 1)} disabled={!ready} className={`${sb} flex-1`}>−1 s</button>
+              <button type="button" onClick={() => seek(t + 1)} disabled={!ready} className={`${sb} flex-1`}>+1 s</button>
+            </div>
+            <button type="button" onClick={keep} disabled={busy} className={`${sb} text-left px-3`}>{clip.status === "KEPT" ? "Deixar de manter" : "Manter vídeo para conferir depois"}</button>
+            <SaveToPhone clip={{ ...clip, capture: { ...(clip.capture ?? { width: null, height: null, frameRate: null, zoom: null, torch: null, configId: null }), ...(dims ? { fileWidth: dims.w, fileHeight: dims.h } : {}) } }} r={r} tournamentName={tournamentName} onDiscarded={onClose} compact />
+            <button type="button" onClick={discard} disabled={busy} className="min-h-[44px] px-3 rounded-lg border border-green-500/60 text-sm font-bold text-green-200 text-left">✓ Tudo certo — descartar vídeo</button>
+            <details className="text-[12px] text-gray-300">
+              <summary className="min-h-[44px] flex items-center cursor-pointer font-bold">Informações</summary>
+              <p>{info}{clip.voided ? " · anulada (Reduel)" : ""}{clip.status === "INTERRUPTED" ? " · interrompido" : ""}</p>
+              <p>Arquivo: {dims ? `${dims.w}×${dims.h} (${shapeOf(dims.w, dims.h)})` : "—"} · {clip.mimeType}</p>
+            </details>
+            <details className="text-[12px] text-gray-300">
+              <summary className="min-h-[44px] flex items-center cursor-pointer font-bold">Ajuda</summary>
+              <p>Câmera lenta repete os quadros gravados (não cria detalhes). Os passos de 0,2 s e 1 s são aproximados, não quadro a quadro. “Ampliar” só aproxima a imagem na tela: o arquivo e o vídeo salvo não mudam. O replay não altera o placar.</p>
+            </details>
+          </div>
+        )}
+        {zoomMode && (
+          <div className="absolute right-1 top-1 flex gap-1">
+            <button type="button" onClick={() => stepZoom(1.25)} aria-label="Aproximar" className={`${sb} bg-black/60`}>＋</button>
+            <button type="button" onClick={() => stepZoom(0.8)} aria-label="Afastar" className={`${sb} bg-black/60`}>－</button>
+            <button type="button" onClick={resetZoom} className={`${sb} bg-black/60 text-xs`}>Restaurar enquadramento</button>
+          </div>
+        )}
       </div>
-      <div className="shrink-0 px-2 pt-1 pb-[max(0.35rem,env(safe-area-inset-bottom))] bg-[#151B23] border-t border-line">
-        <div className="flex items-center gap-2 text-[13px] text-gray-200">
+
+      {/* 3. compact controls: two lines at most */}
+      <div className="shrink-0 relative px-1.5 pt-0.5 pb-[max(0.25rem,env(safe-area-inset-bottom))] bg-[#151B23] border-t border-line">
+        <div className="flex items-center gap-2 text-[12px] text-gray-200 h-8">
           <span className="tabular-nums">{formatDuration(t * 1000)}</span>
           <input type="range" min={0} max={ready ? dur : 0} step={0.01} value={ready ? Math.min(t, dur) : 0} onChange={(e) => seek(Number(e.target.value))}
-            aria-label="Barra de progresso" className="flex-1 accent-brand-yellow min-h-[36px] touch-pan-x" disabled={!ready} />
+            aria-label="Barra de progresso" className="flex-1 min-w-0 accent-brand-yellow h-8 touch-pan-x" disabled={!ready} />
           <span className="tabular-nums">{ready ? formatDuration(dur * 1000) : "--:--"}</span>
         </div>
-        <div className="mt-1 flex flex-wrap items-center gap-1.5">
-          <button type="button" onClick={() => seek(t - 1)} disabled={!ready} aria-label="Voltar 1 segundo" className={sb}>−1s</button>
+        <div className="flex flex-nowrap items-center gap-1 overflow-x-auto">
           <button type="button" onClick={() => seek(t - 0.2)} disabled={!ready} aria-label="Voltar 0,2 segundo" className={sb}>−0,2s</button>
-          <button type="button" onClick={toggle} disabled={!url} aria-label={playing ? "Pausar" : "Reproduzir"} className="min-h-[44px] min-w-[64px] rounded-lg bg-brand-yellow text-black text-lg font-black">{playing ? "❚❚" : "▶"}</button>
+          <button type="button" onClick={toggle} disabled={!url} aria-label={playing ? "Pausar" : "Reproduzir"} className="shrink-0 min-h-[44px] min-w-[64px] rounded-lg bg-brand-yellow text-black text-lg font-black">{playing ? "❚❚" : "▶"}</button>
           <button type="button" onClick={() => seek(t + 0.2)} disabled={!ready} aria-label="Avançar 0,2 segundo" className={sb}>+0,2s</button>
-          <button type="button" onClick={() => seek(t + 1)} disabled={!ready} aria-label="Avançar 1 segundo" className={sb}>+1s</button>
-          <label className="flex items-center gap-1 text-sm text-gray-200">
-            <span className="sr-only">Velocidade</span>
-            <select value={speed} onChange={(e) => setRate(Number(e.target.value))} aria-label="Velocidade de reprodução" className="min-h-[44px] rounded-lg bg-[#1E2733] border border-brand-yellow/60 text-brand-yellow font-bold px-2">
-              {SPEEDS.map((x) => <option key={x} value={x}>{speedLabelLong(x)}</option>)}
-            </select>
-          </label>
+          <select value={speed} onChange={(e) => setRate(Number(e.target.value))} aria-label="Velocidade de reprodução" title={speedLabelLong(speed)}
+            className="shrink-0 min-h-[44px] max-w-[9.5rem] rounded-lg bg-[#1E2733] border border-brand-yellow/60 text-brand-yellow font-bold px-1.5 text-sm">
+            {SPEEDS.map((x) => <option key={x} value={x}>{speedLabelLong(x)}</option>)}
+          </select>
+          <button type="button" onClick={() => { setZoomMode((z) => !z); resetZoom(); }} aria-pressed={zoomMode} className={sb}>{zoomMode ? "Ajustar" : "🔍 Ampliar"}</button>
           <span className="flex-1" />
-          <button type="button" onClick={discard} disabled={busy} className="min-h-[44px] px-3 rounded-lg border border-green-500/60 text-sm font-bold text-green-200">✓ Tudo certo — descartar vídeo</button>
-          <button type="button" onClick={keep} disabled={busy} className="min-h-[44px] px-3 rounded-lg border border-line text-sm text-gray-200">{clip.status === "KEPT" ? "Deixar de manter" : "Manter"}</button>
+          <button type="button" onClick={() => setMenu((m) => !m)} aria-expanded={menu} aria-label="Mais opções do replay" className={`${sb} px-3`}>⋯</button>
         </div>
-        <div className="mt-1"><SaveToPhone clip={{ ...clip, capture: { ...(clip.capture ?? { width: null, height: null, frameRate: null, zoom: null, torch: null, configId: null }), ...(dims ? { fileWidth: dims.w, fileHeight: dims.h } : {}) } }} r={r} tournamentName={tournamentName} onDiscarded={onClose} compact /></div>
-        <p className="mt-0.5 text-[11px] text-gray-400">Câmera lenta repete os quadros gravados; passos de tempo aproximados (não é quadro a quadro). O replay não altera o placar.</p>
       </div>
     </div>
   );
