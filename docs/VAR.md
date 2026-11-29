@@ -161,3 +161,55 @@
 - regressão (fluxo do VAR e estresse de rotação) passando.
 
 **Para fechar o diagnóstico:** nos três aparelhos, abrir "Ajustes → Diagnóstico" deitado e copiar. Se aparecer "Janela … → vertical" com "Posição física: deitado", o navegador ou o sistema não girou a página (rotação automática, trava do navegador ou ícone antigo). Se a janela estiver horizontal e o layout escolhido for "padrão", veja a preferência salva e o "padrão fixado".
+
+## 8. Salvar lance no celular
+
+**"📲 Salvar no celular"** fica no player ("VAR · REPLAY") e em cada vídeo de "Vídeos do VAR". É **manual e por vídeo**: nada é salvo automaticamente.
+
+- **Arquivo exportado:** o **arquivo original** guardado no aparelho (`lib/client/clipExport`).
+  - Sem regravar a tela, sem converter, sem nada da interface por cima.
+  - Mantém qualidade, orientação e duração do trecho como foram gravadas.
+  - Nunca passa pela rede.
+- **Nome:** `LBL_<Torneio>_Set1_Batalha3_Tentativa1.<ext>`.
+  - O nome do torneio vai sem acentos nem símbolos.
+  - Pode receber `_Tomada2` ou `_Anulada`.
+  - A **extensão é a do formato real** (`.mp4` para MP4, `.webm` para WebM); WebM nunca é renomeado para `.mp4` (`replayCore.exportFileName`/`extensionFor`).
+- **Destino:**
+  - **Compartilhamento nativo:** quando o navegador aceita compartilhar arquivos (`navigator.canShare({ files })`), abre a lista do aparelho e a pessoa escolhe Galeria, Arquivos, WhatsApp…
+  - **Download:** quando não aceita, o navegador baixa o arquivo, normalmente na pasta Downloads.
+  - O site não promete gravar na Galeria.
+- **Mensagens conforme o resultado conhecido:**
+  - "Compartilhamento concluído.";
+  - "Download iniciado (o arquivo costuma ir para a pasta Downloads).";
+  - "Operação cancelada.";
+  - "Não foi possível exportar o vídeo.".
+  - Se o navegador pedir um novo toque (a permissão do toque expirou enquanto o arquivo era lido), o vídeo fica pronto, com "📲 Compartilhar" e "⬇ Baixar vídeo".
+- **Marcado como exportado só em caso de sucesso:** compartilhamento concluído ou download iniciado. Cancelar ou falhar não marca nada.
+- **Original preservado:** exportar não apaga o vídeo do VAR. Depois do sucesso aparece **"Descartar cópia do VAR"**, com confirmação. Isso remove só a gravação guardada pelo site, sem tentar apagar o arquivo exportado.
+- **Quais vídeos podem ser exportados** (`replayCore.exportable`):
+  - **finalizados e com dados**;
+  - um trecho **interrompido** só depois de aberto e reproduzido no player.
+- **Durante a operação:** "Preparando vídeo…" aparece e toques repetidos ficam bloqueados. O replay, o placar e a partida não são afetados.
+
+**Validação no Chromium (câmera simulada):**
+
+- **Download pelo player:**
+  - nome `LBL_..._Set1_Batalha2_Tentativa1.mp4`;
+  - o arquivo tem os mesmos bytes do original, com assinatura MP4 (`ftyp`);
+  - fora do site, o `ffprobe` mostra H.264 640×360, 2,27 s, e o arquivo toca no navegador.
+- **Original e marcação:** o vídeo continua no VAR, marcado como exportado.
+- **Compartilhamento simulado:**
+  - cancelado → "Operação cancelada." e nada marcado;
+  - novo toque exigido → "Compartilhar" e "Baixar vídeo";
+  - concluído → o arquivo entregue com nome, tamanho e tipo corretos.
+- **Descarte:** "Descartar cópia do VAR" removeu só a cópia do site; o arquivo exportado continuou no disco.
+- **Rede e erros:** nenhum envio de vídeo e nenhum erro de JavaScript.
+
+**Limitações e testes pendentes:**
+
+- **Aparelhos não disponíveis aqui:** o compartilhamento nativo de arquivos só foi testado de forma simulada.
+- **Android Chrome:** compartilha arquivos de vídeo, e salvar na Galeria depende do app escolhido (por exemplo, Arquivos ou Google Fotos).
+- **Samsung Internet:** o suporte a compartilhar arquivos varia por versão. Sem suporte, o vídeo é baixado.
+- **App instalado:** usa o mesmo mecanismo do navegador que o instalou.
+- **iPhone (Safari):** compartilha o arquivo; "Salvar vídeo" na lista coloca na Fototeca.
+- **Formato:** o Chrome no Android grava MP4/H.264 (versões recentes) ou WebM. Alguns editores e a Galeria antiga podem não abrir WebM; nesse caso o arquivo precisa ser convertido fora do site.

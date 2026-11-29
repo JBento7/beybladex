@@ -27,7 +27,7 @@ export async function loadMatchState(matchId: string, session: Session | null) {
     where: { id: matchId },
     include: {
       sets: { orderBy: { setNumber: "asc" }, include: { points: { select: { id: true } } } },
-      tournament: { select: { setsToWin: true, pointsToWinSet: true, deckType: true, communitySlug: true, format: true, swissRounds: true, displayMode: true } },
+      tournament: { select: { setsToWin: true, pointsToWinSet: true, deckType: true, communitySlug: true, format: true, swissRounds: true, displayMode: true, name: true } },
     },
   });
   if (!match) return null;
@@ -105,6 +105,7 @@ export async function loadMatchState(matchId: string, session: Session | null) {
     /** As stored (null = no arena defined): the judge's way back to /juiz. */
     arenaRaw: match.arena,
     tournamentId: match.tournamentId,
+    tournamentName: match.tournament.name,
     community: match.tournament.communitySlug,
     phase: matchPhaseLabel({ format: match.tournament.format, round: match.round, swissRounds: match.tournament.swissRounds, isThirdPlace: match.isThirdPlace, roundSize }),
     round: match.round,

@@ -92,3 +92,20 @@ test("VAR: speeds with words, clock, orientation kept apart (no assumed rotation
   assert.equal(orientationVerdict({ ...base, width: 1280, height: 720, fileWidth: 1280, fileHeight: 720 }).file, "horizontal");
   assert.equal(orientationVerdict(null).file, "desconhecido", "old clips: nothing assumed");
 });
+
+test("VAR export: organized name, real extension, only finished playable clips", async () => {
+  const { exportFileName, extensionFor, exportable, exportSucceeded } = await import("../src/lib/replayCore.ts");
+  const c = { setNumber: 1, battle: 3, attempt: 1, take: 1, mimeType: "video/webm;codecs=vp9", voided: false };
+  assert.equal(exportFileName("Copa Hells – Edição Ação!", c), "LBL_Copa-Hells-Edicao-Acao_Set1_Batalha3_Tentativa1.webm");
+  assert.equal(extensionFor("video/mp4;codecs=avc1"), "mp4", "MP4 stays .mp4");
+  assert.equal(extensionFor("video/webm"), "webm", "WebM is never renamed to .mp4");
+  assert.match(exportFileName(null, { ...c, take: 2, voided: true, mimeType: "video/mp4" }), /^LBL_Torneio_Set1_Batalha3_Tentativa1_Tomada2_Anulada\.mp4$/);
+  const ok = { status: "AVAILABLE" as const, chunks: 3, sizeBytes: 1000, capture: null };
+  assert.equal(exportable(ok).ok, true);
+  assert.equal(exportable({ ...ok, status: "RECORDING" as const }).ok, false);
+  assert.equal(exportable({ ...ok, chunks: 0 }).ok, false);
+  assert.equal(exportable({ ...ok, status: "INTERRUPTED" as const }).ok, false, "interrupted: must be opened first");
+  assert.equal(exportable({ ...ok, status: "INTERRUPTED" as const, capture: { width: 1, height: 1, frameRate: null, zoom: null, torch: null, configId: null, fileWidth: 640, fileHeight: 360 } }).ok, true);
+  assert.equal(exportSucceeded("cancelled"), false, "a cancelled share is not an export");
+  assert.equal(exportSucceeded("download_started"), true);
+});

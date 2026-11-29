@@ -31,6 +31,8 @@ export type ClipMeta = {
   take: number;
   /** Attempt of the battle (1 = first launch; +1 after each Reduel). */
   attempt?: number;
+  /** When the user saved/shared this clip (only after a KNOWN success). */
+  exportedAt?: number | null;
   /** "Tentativa anulada — Reduel": the launch was repeated (kept for review). */
   voided?: boolean;
   /** What the camera REPORTED when the clip started (docs/CAMERA-ARENA.md):
@@ -258,3 +260,47 @@ export function clock(ms: number): string {
   const s = Math.max(0, Math.floor((Number.isFinite(ms) ? ms : 0) / 1000));
   return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 }
+
+// ── "Salvar no celular" (docs/VAR.md §8): export the ORIGINAL local file ──
+
+/** Extension of the REAL format (never rename WebM to MP4). */
+export function extensionFor(mime: string | null | undefined): string {
+  const base = String(mime ?? "").split(";")[0].trim().toLowerCase();
+  if (base === "video/mp4") return "mp4";
+  if (base === "video/webm") return "webm";
+  if (base === "video/quicktime") return "mov";
+  if (base === "video/x-matroska") return "mkv";
+  return "webm"; // MediaRecorder default in Chromium/Firefox
+}
+const slug = (s: string) =>
+  String(s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "Torneio";
+
+/** LBL_Torneio_Set1_Batalha3_Tentativa1.webm */
+export function exportFileName(tournamentName: string | null | undefined, c: Pick<ClipMeta, "setNumber" | "battle" | "attempt" | "take" | "mimeType" | "voided">): string {
+  const take = c.take > 1 ? `_Tomada${c.take}` : "";
+  const voided = c.voided ? "_Anulada" : "";
+  return `LBL_${slug(tournamentName ?? "Torneio")}_Set${c.setNumber}_Batalha${c.battle}_Tentativa${c.attempt ?? 1}${take}${voided}.${extensionFor(c.mimeType)}`;
+}
+
+/**
+ * Only finished, playable clips can be exported: never one still recording
+ * or without data; an interrupted one only after it was opened and decoded
+ * (its file size was measured by the player).
+ */
+export function exportable(c: Pick<ClipMeta, "status" | "chunks" | "sizeBytes" | "capture">): { ok: boolean; reason?: string } {
+  if (c.status === "RECORDING") return { ok: false, reason: "Ainda gravando." };
+  if (!c.chunks || !c.sizeBytes) return { ok: false, reason: "Sem vídeo gravado." };
+  if (c.status === "INTERRUPTED" && !c.capture?.fileWidth) return { ok: false, reason: "Trecho interrompido: abra-o primeiro para conferir se ele toca." };
+  return { ok: true };
+}
+
+export type ExportResult = "shared" | "download_started" | "cancelled" | "needs_tap" | "failed";
+export const EXPORT_MESSAGE: Record<ExportResult, string> = {
+  shared: "Compartilhamento concluído.",
+  download_started: "Download iniciado (o arquivo costuma ir para a pasta Downloads).",
+  cancelled: "Operação cancelada.",
+  needs_tap: "Vídeo pronto: toque de novo para compartilhar ou baixar.",
+  failed: "Não foi possível exportar o vídeo.",
+};
+/** Only a known success marks the clip as exported. */
+export const exportSucceeded = (r: ExportResult) => r === "shared" || r === "download_started";

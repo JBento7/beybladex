@@ -68,6 +68,8 @@ type DeckOrderRow = {
 type LastLaunch = { pointId: string; userId: string; finishType: string; points: number; setNumber: number | null; actionId: string | null; at: string };
 
 type MatchState = {
+  /** Used only to name exported VAR files. */
+  tournamentName?: string;
   matchId?: string;
   /** Reduels of the current battle + recent history (docs/REDUEL.md). */
   reduel?: { count: number; recent: { setNumber: number; battle: number; attempt: number; at: number }[] };
@@ -1734,7 +1736,7 @@ export default function ScoreModal({
               </>
             )}
             {state && (replay.clips.length > 0 || recsOpen) && (
-              <MatchRecordings r={replay} open={recsOpen} onToggle={setRecsOpen} onReview={setReplayClip} />
+              <MatchRecordings tournamentName={state?.tournamentName ?? null} r={replay} open={recsOpen} onToggle={setRecsOpen} onReview={setReplayClip} />
             )}
     </>
   );
@@ -1788,7 +1790,7 @@ export default function ScoreModal({
       <div className="lbl-cam-center">
         <CameraLive r={replay} cam={cam} guides={guides} hidden={!!replayClip} onEnable={() => void replay.enableCamera()}>
           {replayClip && (
-            <ReplayPlayer inline clip={replayClip} r={replay} matchTitle={`${p1Name} × ${p2Name}`} onClose={() => setReplayClip(null)} />
+            <ReplayPlayer tournamentName={state?.tournamentName ?? null} inline clip={replayClip} r={replay} matchTitle={`${p1Name} × ${p2Name}`} onClose={() => setReplayClip(null)} />
           )}
           {!replayClip && (
             <div className="absolute top-9 inset-x-2 grid gap-1 pointer-events-none">
@@ -1929,7 +1931,7 @@ export default function ScoreModal({
             <CameraSetup r={replay} cam={cam} ownerId={authSession?.user?.id ?? null} onClose={() => setSetupOpen(false)} />
           )}
           {replayClip && !cameraMode && (
-            <ReplayPlayer clip={replayClip} r={replay} matchTitle={`${p1Name} × ${p2Name}`} onClose={() => setReplayClip(null)} />
+            <ReplayPlayer tournamentName={state?.tournamentName ?? null} clip={replayClip} r={replay} matchTitle={`${p1Name} × ${p2Name}`} onClose={() => setReplayClip(null)} />
           )}
         </div>
       ), host)}

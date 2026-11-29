@@ -13,6 +13,8 @@ import {
   formatLabel, shapeOf, speedLabelLong, storageAdvice, totalBytes, type ClipMeta,
 } from "@/lib/replayCore";
 import { exitFullscreen, isFs, requestFullscreen } from "@/lib/client/fullscreen";
+import { EXPORT_MESSAGE, exportFileName, exportSucceeded, exportable, type ExportResult } from "@/lib/replayCore";
+import { canShareFile, downloadFile, prepareFile, shareFile, type PreparedFile } from "@/lib/client/clipExport";
 import type { ReplayRecorder } from "@/lib/client/useReplayRecorder";
 import type { CameraControls } from "@/lib/client/useCameraControls";
 
@@ -141,6 +143,75 @@ export function ReplayBar({ r, cam, onCameraMode, onVideos, onSettings, onReview
   );
 }
 
+/**
+ * "📲 Salvar no celular": the ORIGINAL local file of ONE clip, by the native
+ * share sheet (when files can be shared) or a download. Manual, one clip at a
+ * time; the VAR copy is kept until "Descartar cópia do VAR".
+ */
+export function SaveToPhone({ clip, r, tournamentName, onDiscarded, compact = false }: {
+  clip: ClipMeta; r: ReplayRecorder; tournamentName: string | null; onDiscarded?: () => void; compact?: boolean;
+}) {
+  const [phase, setPhase] = useState<"idle" | "preparing" | "ready" | "done">("idle");
+  const [msg, setMsg] = useState<string | null>(null);
+  const [ok, setOk] = useState(false);
+  const prep = useRef<PreparedFile | null>(null);
+  const busy = useRef(false);
+  const can = exportable(clip);
+  const name = exportFileName(tournamentName, clip);
+  const btn = `${compact ? "min-h-[44px] px-3 text-sm" : "min-h-[44px] px-3 text-sm"} rounded-lg font-bold disabled:opacity-40`;
+
+  const finish = async (res: ExportResult) => {
+    setMsg(EXPORT_MESSAGE[res]);
+    if (exportSucceeded(res)) { setOk(true); setPhase("done"); await r.markExported(clip.id); }
+    else setPhase(res === "cancelled" ? "idle" : "ready");
+  };
+  const start = async () => {
+    if (busy.current || !can.ok) return;
+    busy.current = true;
+    setPhase("preparing"); setMsg("Preparando vídeo…"); setOk(false);
+    try {
+      const blob = await r.blobOf(clip);
+      if (!blob.size) { setMsg(EXPORT_MESSAGE.failed); setPhase("idle"); return; }
+      prep.current = prepareFile(blob, name, clip.mimeType);
+      await finish(canShareFile(prep.current) ? await shareFile(prep.current, name) : downloadFile(prep.current));
+    } catch { setMsg(EXPORT_MESSAGE.failed); setPhase("idle"); }
+    finally { busy.current = false; }
+  };
+  const again = async (how: "share" | "download") => {
+    const p = prep.current;
+    if (!p || busy.current) return;
+    busy.current = true;
+    try { await finish(how === "share" ? await shareFile(p, name) : downloadFile(p)); } finally { busy.current = false; }
+  };
+  const discard = async () => {
+    if (!window.confirm("Descartar a cópia do VAR? Isso remove só a gravação guardada pelo site neste aparelho — o arquivo que você salvou ou compartilhou não é apagado.")) return;
+    await r.deleteMany([clip.id]);
+    onDiscarded?.();
+  };
+
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {phase !== "ready" && (
+        <button type="button" onClick={start} disabled={!can.ok || phase === "preparing"} title={can.reason} className={`${btn} border border-[#38BDF8]/70 text-[#38BDF8]`}>
+          {phase === "preparing" ? "◐ Preparando vídeo…" : "📲 Salvar no celular"}
+        </button>
+      )}
+      {phase === "ready" && prep.current && (
+        <>
+          {canShareFile(prep.current) && <button type="button" onClick={() => again("share")} className={`${btn} border border-[#38BDF8]/70 text-[#38BDF8]`}>📲 Compartilhar</button>}
+          <button type="button" onClick={() => again("download")} className={`${btn} border border-line text-gray-100`}>⬇ Baixar vídeo</button>
+        </>
+      )}
+      {phase === "done" && ok && (
+        <button type="button" onClick={discard} className={`${btn} border border-red-500/50 text-red-200`}>Descartar cópia do VAR</button>
+      )}
+      {!can.ok && <span className="text-[12px] text-gray-400">{can.reason}</span>}
+      {msg && <span role="status" className={`text-[12px] ${ok ? "text-green-300" : phase === "preparing" ? "text-gray-300" : "text-amber-200"}`}>{msg}{ok ? " O vídeo continua no VAR até você descartar." : ""}</span>}
+      {clip.exportedAt && phase === "idle" && !msg && <span className="text-[12px] text-gray-400">Já salvo/compartilhado às {new Date(clip.exportedAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</span>}
+    </div>
+  );
+}
+
 /** Framing needs a new check before the next recording (device moved/rotated, other camera). */
 export function FramingCheckPrompt({ reason, onCheck, onAnyway, onWithout }: { reason: string; onCheck: () => void; onAnyway: () => void; onWithout: () => void }) {
   return (
@@ -181,9 +252,9 @@ export function CameraStartPrompt({ message, onWithout, onRetry, onCancel }: { m
  * remounted, so time, speed and play state are kept. The file is shown as it
  * is (object-fit: contain, black bars): no rotation is assumed.
  */
-export function ReplayPlayer({ clip, r, onClose, inline = false }: {
+export function ReplayPlayer({ clip, r, onClose, inline = false, tournamentName = null }: {
   clip: ClipMeta; r: ReplayRecorder; matchTitle?: string; onClose: () => void;
-  inline?: boolean;
+  inline?: boolean; tournamentName?: string | null;
 }) {
   const vRef = useRef<HTMLVideoElement>(null);
   const [url, setUrl] = useState<string | null>(null);
@@ -293,13 +364,14 @@ export function ReplayPlayer({ clip, r, onClose, inline = false }: {
           <button type="button" onClick={discard} disabled={busy} className="min-h-[44px] px-3 rounded-lg border border-green-500/60 text-sm font-bold text-green-200">✓ Tudo certo — descartar vídeo</button>
           <button type="button" onClick={keep} disabled={busy} className="min-h-[44px] px-3 rounded-lg border border-line text-sm text-gray-200">{clip.status === "KEPT" ? "Deixar de manter" : "Manter"}</button>
         </div>
+        <div className="mt-1"><SaveToPhone clip={{ ...clip, capture: { ...(clip.capture ?? { width: null, height: null, frameRate: null, zoom: null, torch: null, configId: null }), ...(dims ? { fileWidth: dims.w, fileHeight: dims.h } : {}) } }} r={r} tournamentName={tournamentName} onDiscarded={onClose} compact /></div>
         <p className="mt-0.5 text-[11px] text-gray-400">Câmera lenta repete os quadros gravados; passos de tempo aproximados (não é quadro a quadro). O replay não altera o placar.</p>
       </div>
     </div>
   );
 }
 
-function ClipRow({ c, r, onReview }: { c: ClipMeta; r: ReplayRecorder; onReview: (c: ClipMeta) => void }) {
+function ClipRow({ c, r, onReview, tournamentName }: { c: ClipMeta; r: ReplayRecorder; onReview: (c: ClipMeta) => void; tournamentName: string | null }) {
   const [busy, setBusy] = useState(false);
   const recording = c.status === "RECORDING";
   return (
@@ -317,14 +389,15 @@ function ClipRow({ c, r, onReview }: { c: ClipMeta; r: ReplayRecorder; onReview:
           <button type="button" disabled={busy} onClick={async () => { setBusy(true); try { await r.markKept(c.id, c.status !== "KEPT"); } finally { setBusy(false); } }} className="min-h-[40px] px-3 rounded-lg border border-line text-sm text-gray-200">
             {c.status === "KEPT" ? "Deixar de manter" : "Manter para conferir depois"}
           </button>
-          <button type="button" disabled={busy} onClick={async () => { setBusy(true); try { await r.deleteMany([c.id]); } finally { setBusy(false); } }} className="min-h-[40px] px-3 rounded-lg border border-red-500/40 text-sm text-red-200">Descartar</button>
+          <button type="button" disabled={busy} onClick={async () => { setBusy(true); try { await r.deleteMany([c.id]); } finally { setBusy(false); } }} className="min-h-[44px] px-3 rounded-lg border border-red-500/40 text-sm text-red-200">Descartar</button>
+          <div className="basis-full"><SaveToPhone clip={c} r={r} tournamentName={tournamentName} compact /></div>
         </div>
       )}
     </li>
   );
 }
 
-export function MatchRecordings({ r, onReview, open, onToggle }: { r: ReplayRecorder; onReview: (c: ClipMeta) => void; open: boolean; onToggle: (o: boolean) => void }) {
+export function MatchRecordings({ r, onReview, open, onToggle, tournamentName = null }: { r: ReplayRecorder; onReview: (c: ClipMeta) => void; open: boolean; onToggle: (o: boolean) => void; tournamentName?: string | null }) {
   const [cleanup, setCleanup] = useState(false);
   const list = r.clips;
   const deleteAll = async () => {
@@ -341,7 +414,7 @@ export function MatchRecordings({ r, onReview, open, onToggle }: { r: ReplayReco
       {open && (
         <div className="px-3 pb-3">
           {list.length === 0 ? <p className="text-sm text-gray-400">Nenhum vídeo do VAR desta partida neste aparelho.</p> : (
-            <ul className="grid gap-2">{list.map((c) => <ClipRow key={c.id} c={c} r={r} onReview={onReview} />)}</ul>
+            <ul className="grid gap-2">{list.map((c) => <ClipRow key={c.id} c={c} r={r} onReview={onReview} tournamentName={tournamentName} />)}</ul>
           )}
           <p className="mt-2 text-[11px] text-gray-500">
             {STORAGE_MSG} Uma gravação em andamento quando a página ou o navegador é fechado pode não ser recuperada.

@@ -475,6 +475,12 @@ export function useReplayRecorder({ ownerId, tournamentId, matchId, active }: { 
     await refresh();
   }, [refresh]);
 
+  /** Recorded only after a KNOWN success (share completed / download started). */
+  const markExported = useCallback(async (id: string) => {
+    try { await updateClip(id, { exportedAt: Date.now() }); } catch { /* informational */ }
+    await refresh();
+  }, [refresh]);
+
   const markKept = useCallback(async (id: string, kept: boolean) => {
     await updateClip(id, { status: kept ? "KEPT" : "AVAILABLE" });
     await refresh();
@@ -492,7 +498,7 @@ export function useReplayRecorder({ ownerId, tournamentId, matchId, active }: { 
     status, message, notice, pauseKind, devices, deviceId, quality, clips, elapsed, lastClipId, storage, stream, armed,
     enableCamera, disableCamera, selectDevice, setQuality, beginClip, discardClip, commitBattle, stopRecording, isRecording,
     pause, resume, reviewSegment, annulAttempt, canNativePause,
-    markKept, deleteMany, listAllOwn, blobOf, refresh, noteFileDims,
+    markKept, deleteMany, listAllOwn, blobOf, refresh, noteFileDims, markExported,
     dismissMessage: () => { setMessage(null); if (status === "error") setStatus(streamLive() ? "ready" : "off"); },
     dismissNotice: () => setNotice(null),
   };
