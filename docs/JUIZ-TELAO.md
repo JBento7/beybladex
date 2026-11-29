@@ -68,16 +68,24 @@ Não há fila de lançamentos offline: é uma ação pendente por vez.
 
 ## 5. Navegação do juiz (`/juiz`)
 
-- **Arenas primeiro:** "Minhas partidas" mostra um card por **torneio + arena** (`lib/judgeArenas`), com o número da arena, o torneio, quantas partidas estão em andamento e quantas aguardam, e o botão "Ver partidas".
-  - Os cards seguem a ordem numérica das arenas.
-  - Partidas sem arena ficam em "Sem arena definida", no fim.
-  - Dois torneios com o mesmo número de arena nunca se misturam.
-- **Partidas da arena:** mostram "Minhas partidas atribuídas" e "Outras partidas que posso arbitrar". Em cada grupo vêm primeiro as partidas em andamento, depois as pendentes, na ordem de chamada.
-  - Há o botão "← Voltar às arenas".
-  - Quando a arena fica sem partidas: "Nenhuma partida disponível nesta arena".
-- **Arena escolhida na URL:** fica em `/juiz?arena=<torneio>~<arena>`. Por isso a atualização automática e a volta do placar ("Minhas partidas", "Ver próxima partida") mantêm a mesma arena.
-- **Permissão:** só entram partidas que o usuário já pode arbitrar, pela mesma regra da API (`lib/matchPolicy`). O card não concede nada: o servidor confere cada operação.
-- **Nada automático:** escolher uma arena não abre placar nem inicia partida. "Arbitrar" ou "Continuar arbitragem" abre o placar daquela partida (`?placar=<id>`).
+Fluxo: **Início → Torneios ativos → Arenas do torneio → Partidas da arena → Arbitrar** (`src/app/juiz/page.tsx`, regras puras em `lib/judgeNav`). A seleção fica na URL, então o botão Voltar do navegador, a atualização automática e a volta do placar mantêm o lugar:
+
+| Etapa | URL |
+| --- | --- |
+| Torneios ativos | `/juiz` (abas `?aba=beyencontro`, `?aba=teste`) |
+| Arenas do torneio | `/juiz?torneio=ID` |
+| Partidas da arena | `/juiz?torneio=ID&arena=2` (ou `arena=sem`) |
+
+- **Torneios:** um card por torneio em andamento que o usuário pode ver (nome, liga, tipo Oficial/BeyEncontro/Teste, situação, modo Com telão Arena / Somente placar do juiz, "Ver arenas"). Torneios em inscrição ficam em "Aguardando início", sem arbitragem. Encerrados e rascunhos não aparecem. As abas mantêm a regra de visibilidade de antes.
+- **Arenas:** só as do torneio escolhido, com o nome no topo e "← Voltar aos torneios". Cada card mostra o número, quantas partidas estão em andamento e quantas aguardam, e "Ver partidas". As arenas configuradas aparecem mesmo vazias ("Sem partidas disponíveis"), em ordem numérica. Partidas sem arena ficam em "Sem arena definida", no fim. Dois torneios com o mesmo número de arena nunca se misturam: cada página carrega só um torneio.
+- **Partidas da arena:** título "Nome · Arena 2", "← Voltar às arenas", grupos "Minhas partidas atribuídas" e "Outras partidas que posso arbitrar". Cada card mostra jogadores, fase/rodada, situação, juiz atribuído e "Arbitrar" ou "Continuar arbitragem". Vêm primeiro as em andamento, depois as pendentes, na ordem de chamada. Byes e partidas finalizadas não aparecem. Sem partidas: "Nenhuma partida disponível nesta arena".
+- **Contadores = lista:** os números dos cards de arena saem exatamente da mesma lista filtrada que a etapa de partidas mostra.
+- **Permissão no servidor, a cada etapa:** o torneio precisa estar visível para a conta (senão: "Você não tem acesso a este torneio, ou ele não existe", sem nenhum dado dele). Cada partida passa pela mesma regra da API (`lib/matchPolicy`). A URL é só uma seleção. O card não concede nada: o servidor confere cada operação.
+- **Torneio encerrado no meio da navegação:** a próxima atualização mostra "Este torneio foi encerrado" e "Voltar aos torneios".
+- **Nada automático:** navegar não abre placar, não inicia partida, não liga câmera, não grava e não manda comando ao telão. Só "Arbitrar"/"Continuar arbitragem" abre o placar (`/tournaments/ID?aba=partidas&placar=<partida>&voltar=<etapa>`).
+- **Fechar o placar:** volta para as partidas da mesma arena e do mesmo torneio (`voltar`, aceito só se for um caminho de `/juiz`). A volta usa *replace*, então o Voltar do navegador não reabre o placar. "Minhas partidas" no placar vai para o mesmo lugar.
+- **Links antigos:** `/juiz?arena=<torneio>~<arena>` redireciona para o formato novo.
+- **Carregando/erro:** cada etapa tem estado de carregamento e, em falha, "Tentar novamente" na mesma URL.
 - **Partida finalizada:** o painel mostra o resultado confirmado e oferece "Ver próxima partida" e "Voltar aos torneios".
 
 ## 6. Telão

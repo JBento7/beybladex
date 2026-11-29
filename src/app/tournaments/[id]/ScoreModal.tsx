@@ -13,7 +13,7 @@ import { arenaChannel } from "@/lib/arenaIdentity";
 import { linkStatus, newId, serverStatus, type ArenaMsg, type CmdKind, type JudgeMsg } from "@/lib/judgeLink";
 import { clearPending, loadPending, savePending, type PendingLaunch } from "@/lib/pendingLaunch";
 import { judgeHeader, launchText, setLabel } from "@/lib/matchLabel";
-import { arenaKey } from "@/lib/judgeArenas";
+import { JUDGE_LAST_PAGE_KEY, closeAction, judgeReturnFor } from "@/lib/judgeNav";
 import { bSidePlayerInSet, judgeLeftPlayerId, sidesSwappedAt } from "@/lib/matchSides";
 import type { FinishType } from "@prisma/client";
 import DeckOrderPicker, { type BeybladeInfo, comboParts } from "./DeckOrderPicker";
@@ -173,6 +173,7 @@ export default function ScoreModal({
   deckType = "SOLO",
   displayMode: displayModeProp = "ARENA",
   autoOpen = false,
+  returnTo = null,
   tournamentId,
 }: {
   matchId: string;
@@ -186,6 +187,8 @@ export default function ScoreModal({
   displayMode?: string;
   /** Open right away (judge navigation: /tournaments/[id]?placar=<matchId>). */
   autoOpen?: boolean;
+  /** Judge area page that opened it (lib/judgeNav, already validated): closing goes back there. */
+  returnTo?: string | null;
 }) {
   // ── Open state (docs/MODO-CAMERA.md §0) ──
   // The page may render this match's card twice (mobile grid / arena grid,
@@ -992,7 +995,15 @@ export default function ScoreModal({
     if (pendingRef.current && !window.confirm("Há um ponto aguardando confirmação do servidor. Ele continua salvo neste aparelho e será verificado quando você abrir este placar de novo. Fechar mesmo assim?")) return false;
     setOpen(false);
     void fsExit("placar"); // only if the scoreboard itself entered full screen
-    router.refresh();
+    // Opened from /juiz: back to the same tournament + arena. Never push: the
+    // browser Back button must not land on ?placar= and reopen it. When this
+    // tab came straight from that page, step back to it (no duplicate entry).
+    let last: string | null = null;
+    try { last = sessionStorage.getItem(JUDGE_LAST_PAGE_KEY); } catch { /* replace below */ }
+    const how = closeAction(returnTo, last);
+    if (how === "back") { router.back(); window.setTimeout(() => router.refresh(), 400); }
+    else if (how === "replace") router.replace(returnTo!);
+    else router.refresh();
     return true;
   }
 
@@ -1112,7 +1123,9 @@ export default function ScoreModal({
     </span>
   );
   // Back to /juiz on THIS match's arena (the judge's arena view is kept).
-  const myMatchesHref = `/juiz?arena=${encodeURIComponent(arenaKey(tournamentId, state ? (state.arenaRaw ?? null) : null))}#minhas-partidas`;
+  const myMatchesHref = returnTo ?? judgeReturnFor(tournamentId, state ? (state.arenaRaw ?? null) : null);
+  // Leave to the judge area: handleClose already goes to returnTo when set.
+  const goMyMatches = () => { if (handleClose() && !returnTo) router.push(myMatchesHref); };
   const header = (
     <div className="shrink-0 px-3 sm:px-5 pt-2 pb-2 border-b border-line bg-app">
       <div className="flex items-center gap-2">
@@ -1130,7 +1143,7 @@ export default function ScoreModal({
           </button>
         )}
         <button
-          onClick={() => { if (handleClose()) router.push(myMatchesHref); }}
+          onClick={goMyMatches}
           aria-label="Voltar às minhas partidas"
           title="Voltar às minhas partidas"
           className="shrink-0 h-11 min-w-[44px] px-3 flex items-center justify-center rounded-full bg-card border border-line text-gray-300 hover:text-white text-sm font-bold"
@@ -1923,7 +1936,7 @@ export default function ScoreModal({
               onPanel={cameraMode ? () => setPanelManual(true) : undefined}
               onRestoreView={restoreStandardView}
               onResetLayout={() => { setForceStandard(false); setLayoutPref("auto"); diag("layout", "preferência restaurada (automático)"); }}
-              extra={<button type="button" onClick={() => { if (handleClose()) router.push(myMatchesHref); }} className="min-h-[44px] rounded-lg border border-line text-left px-3 text-sm text-gray-100">⌂ Minhas partidas</button>}
+              extra={<button type="button" onClick={goMyMatches} className="min-h-[44px] rounded-lg border border-line text-left px-3 text-sm text-gray-100">⌂ Minhas partidas</button>}
             />
           )}
           {diagOpen && <ScreenDiagnostics varText={varDiagText(cam.settings, replay.clips[0] ?? null)} screen={scr} layout={cameraMode ? "câmera (paisagem)" : forceStandard ? "padrão (restaurado)" : "padrão"} pref={layoutPref} forced={forceStandard} physical={scr.physical} onClose={() => setDiagOpen(false)} onRestore={restoreStandardView} />}

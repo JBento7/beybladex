@@ -1,4 +1,5 @@
 import { getServerSession } from "next-auth";
+import { safeJudgeReturn } from "@/lib/judgeNav";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { auditSwiss, isSwissFormat } from "@/lib/swiss";
@@ -155,6 +156,8 @@ type MatchCardProps = {
   flagged?: Map<string, string>;
   /** ?placar=<matchId> (judge navigation): open that match's scoreboard. */
   openScoreFor?: string | null;
+  /** ?voltar= (validated judge-area path): where that scoreboard returns when closed. */
+  returnTo?: string | null;
 };
 
 // One match. Works in a single phone-width column: names wrap instead of being
@@ -176,6 +179,7 @@ function MatchCard({
   byeText = "Avança sem jogar (bye).",
   flagged,
   openScoreFor = null,
+  returnTo = null,
 }: MatchCardProps) {
   const problem = flagged?.get(match.id);
   const flagBox = problem ? (
@@ -273,6 +277,7 @@ function MatchCard({
                 deckType={deckType}
                 displayMode={displayMode}
                 autoOpen={openScoreFor === match.id}
+                returnTo={openScoreFor === match.id ? returnTo : null}
               />
               <WOButton matchId={match.id} player1={match.player1} player2={match.player2} />
             </>
@@ -358,7 +363,7 @@ function BracketView({
 export default async function TournamentDetailPage(
   props: {
     params: Promise<{ id: string }>;
-    searchParams?: Promise<{ aba?: string; placar?: string }>;
+    searchParams?: Promise<{ aba?: string; placar?: string; voltar?: string }>;
   }
 ) {
   const searchParams = await props.searchParams;
@@ -921,6 +926,7 @@ export default async function TournamentDetailPage(
     // Judge navigation (/juiz → "Arbitrar"): opens that match's scoreboard,
     // only where this viewer may score it (same rule as the API).
     openScoreFor: searchParams?.placar ?? null,
+    returnTo: safeJudgeReturn(searchParams?.voltar),
     isOrganizer: canJudge,
     isAdmin: isAdminUser,
     tournamentId: tournament.id,

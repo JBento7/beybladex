@@ -2,267 +2,285 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getServerSession } from "next-auth";
+import type { Prisma } from "@prisma/client";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import Navbar from "@/components/Navbar";
 import AutoRefresh from "@/components/AutoRefresh";
+import { Suspense } from "react";
+import RememberJudgePage from "./RememberJudgePage";
 import { isJudgeAccount, judgeCommunity } from "@/lib/judgeAccount";
 import { actorOf } from "@/lib/matchAccess";
 import { decideMatchOp } from "@/lib/matchPolicy";
 import { matchPhaseLabel } from "@/lib/matchLabel";
 import { groupByArena } from "@/lib/judgeArenas";
 import { DISPLAY_MODE_LABEL, effectiveDisplayMode } from "@/lib/displayMode";
+import {
+  arenaCards, arenaLabel, judgeHref, judgeReturnFor, legacyRedirect, parseArena, parseTab, tournamentKind,
+  type ArenaSel, type JudgeTab,
+} from "@/lib/judgeNav";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Juiz" };
 
-// Home of a judge account (docs/JUIZ-TELAO.md). First the matches:
-//  - "Minha partida em andamento" (assigned to me, being played),
-//  - "Próximas partidas atribuídas a mim",
-//  - "Outras partidas que posso arbitrar" (same rule the API enforces —
-//    lib/matchPolicy; showing a card never grants anything: the server checks).
-// Each card opens that match's scoreboard ("Arbitrar"/"Continuar arbitragem");
-// nothing is opened or started automatically. Then the events, in three tabs:
-//  - Oficiais: official events of the judge's community (and partnerships)
-//  - BeyEncontros: casual events from EVERY community (they're often created
-//    without picking a league, so filtering them by community hid them)
-//  - Teste: rehearsals from every community
-// Events still taking sign-ups are listed greyed out, so a judge can tell
-// "not started yet" from "missing".
-type Tab = "oficial" | "beyencontro" | "teste";
+// Judge area (docs/JUIZ-TELAO.md §5), one step at a time:
+//   /juiz                       → active tournaments (tabs Oficiais/BeyEncontros/Teste)
+//   /juiz?torneio=ID            → that tournament's arenas, with counters
+//   /juiz?torneio=ID&arena=2    → that arena's matches → "Arbitrar"
+// Each step loads only its own data, and access is checked HERE on every
+// request (tournament visibility + lib/matchPolicy per match): the URL is just
+// a selection. Nothing is opened, started or recorded by navigating; the
+// scoreboard opens only on "Arbitrar"/"Continuar arbitragem" and comes back
+// to the same arena when closed (?voltar=).
 
-export default async function JudgeHome(props: { searchParams: Promise<{ aba?: string; arena?: string }> }) {
-  const searchParams = await props.searchParams;
-  const tab: Tab = searchParams.aba === "teste" ? "teste" : searchParams.aba === "beyencontro" ? "beyencontro" : "oficial";
+type SP = { aba?: string; torneio?: string; arena?: string };
+
+export default async function JudgeHome(props: { searchParams: Promise<SP> }) {
+  const sp = await props.searchParams;
+  const legacy = legacyRedirect(sp);
+  if (legacy) redirect(legacy); // old "?arena=<torneio>~<n>" links
   const session = await getServerSession(authOptions);
   if (!session) redirect("/login?callbackUrl=/juiz");
 
+  const tab = parseTab(sp.aba);
+  const tournamentId = typeof sp.torneio === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(sp.torneio) ? sp.torneio : null;
+  const arenaSel = tournamentId ? parseArena(sp.arena) : null;
   const email = session.user.email;
   const community = isJudgeAccount(email) ? judgeCommunity(email) : session.user.homeCommunity ?? "lbl";
-
-  const all = await prisma.tournament.findMany({
-    where: {
-      status: { in: ["IN_PROGRESS", "REGISTRATION"] },
-      OR: [{ communitySlug: community }, { isPartnership: true }, { isTest: true }, { isOfficial: false }],
-    },
-    select: { id: true, name: true, status: true, isTest: true, isOfficial: true, isPartnership: true, communitySlug: true, displayMode: true, _count: { select: { participants: true } } },
-    orderBy: { createdAt: "desc" },
-  });
-  // ── Matches I can judge in the events of this tab (in progress only) ──
-  const actor = actorOf(session);
-  const liveIds = all.filter((t) => t.status === "IN_PROGRESS").map((t) => t.id);
-  const [matchRows, myEntries] = await Promise.all([
-    liveIds.length
-      ? prisma.match.findMany({
-          where: { tournamentId: { in: liveIds }, status: { in: ["IN_PROGRESS", "PENDING"] } },
-          select: {
-            id: true, tournamentId: true, status: true, round: true, arena: true, slot: true, judgeId: true, onAirAt: true, isThirdPlace: true,
-            player1Id: true, player2Id: true,
-            player1: { select: { name: true, bladerName: true } },
-            player2: { select: { name: true, bladerName: true } },
-            tournament: { select: { name: true, format: true, swissRounds: true, organizerId: true, isOfficial: true, isTest: true, communitySlug: true, isPartnership: true, judgingMode: true } },
-          },
-          orderBy: [{ round: "asc" }, { slot: "asc" }, { arena: "asc" }, { createdAt: "asc" }],
-          take: 300,
-        })
-      : Promise.resolve([]),
-    // Open judging (BeyEncontros): approved participants may score.
-    prisma.tournamentParticipant.findMany({ where: { userId: session.user.id, approved: { not: false }, tournamentId: { in: liveIds } }, select: { tournamentId: true } }),
-  ]);
-  const amParticipant = new Set(myEntries.map((e) => e.tournamentId));
-  const me = session.user.id;
-  const canScore = (m: (typeof matchRows)[number]) =>
-    decideMatchOp(actor, { judgeId: m.judgeId, player1Id: m.player1Id, player2Id: m.player2Id, tournament: m.tournament, actorIsParticipant: amParticipant.has(m.tournamentId) }, "score").allowed;
-  const playable = matchRows.filter((m) => m.player1Id !== m.player2Id && canScore(m));
-  const onAir = (m: { onAirAt: Date | null }) => !!m.onAirAt && Date.now() - m.onAirAt.getTime() < 25000;
-  // Organized by arena (tournament + arena; lib/judgeArenas). Only matches this
-  // judge may already judge (`playable`): grouping never widens access. The
-  // chosen arena lives in the URL (?arena=), so the auto refresh and the way
-  // back from the scoreboard keep it.
-  const groups = groupByArena(playable.map((m) => ({ ...m, tournamentName: m.tournament.name })), me);
-  const selectedKey = typeof searchParams.arena === "string" ? searchParams.arena : null;
-  const selected = selectedKey ? groups.find((g) => g.key === selectedKey) ?? null : null;
-  const [selTournamentId, selArenaRaw] = selectedKey?.split("~") ?? [];
-  const selTitle = selected
-    ? { tournament: selected.tournamentName, arena: selected.arena }
-    : selectedKey
-      ? { tournament: all.find((t) => t.id === selTournamentId)?.name ?? "Torneio", arena: selArenaRaw && selArenaRaw !== "sem" ? Number(selArenaRaw) : null }
-      : null;
-  const keepTab = searchParams.aba ? `aba=${encodeURIComponent(searchParams.aba)}&` : "";
-
-  const tabOf = (t: (typeof all)[number]): Tab | null =>
-    t.isTest ? "teste" : !t.isOfficial ? "beyencontro" : t.communitySlug === community || t.isPartnership ? "oficial" : null;
-  const inTab = (k: Tab) => all.filter((t) => tabOf(t) === k);
-  const live = (k: Tab) => inTab(k).filter((t) => t.status === "IN_PROGRESS");
-  const list = inTab(tab);
-  const running = list.filter((t) => t.status === "IN_PROGRESS");
-  const waiting = list.filter((t) => t.status === "REGISTRATION");
-
-  const TABS: { key: Tab; label: string; href: string; empty: string }[] = [
-    { key: "oficial", label: "Oficiais", href: "/juiz", empty: "Nenhum torneio oficial em andamento agora." },
-    { key: "beyencontro", label: "BeyEncontros", href: "/juiz?aba=beyencontro", empty: "Nenhum BeyEncontro em andamento agora." },
-    { key: "teste", label: "Teste", href: "/juiz?aba=teste", empty: "Nenhum torneio de teste em andamento." },
-  ];
-  const current = TABS.find((x) => x.key === tab)!;
-  const tabClass = (on: boolean) =>
-    `flex-1 text-center py-2.5 px-1 rounded-xl text-sm font-bold transition-colors ${
-      on ? "bg-[var(--accent)] text-black" : "bg-card text-gray-400 border border-line"
-    }`;
-  // How the event is followed (lib/displayMode), on every card of the judge area.
-  const modeOf = (tournamentId: string) => effectiveDisplayMode(all.find((t) => t.id === tournamentId)?.displayMode);
-  const modeChip = (tournamentId: string) => {
-    const m = modeOf(tournamentId);
-    return (
-      <span className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full border ${m === "ARENA" ? "border-sky-500/40 text-sky-200" : "border-emerald-500/40 text-emerald-200"}`}>
-        <span aria-hidden="true">{m === "ARENA" ? "📺" : "📱"}</span>{DISPLAY_MODE_LABEL[m]}
-      </span>
-    );
-  };
-  const tag = (t: (typeof all)[number]) => (
-    <>
-      {t.communitySlug && t.communitySlug !== community && (
-        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-field text-gray-400">{t.communitySlug.toUpperCase()}</span>
-      )}
-      {t.isTest && <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-yellow-900/40 text-yellow-400">TESTE</span>}
-    </>
-  );
+  // Which events this account may see in the judge area (unchanged rule).
+  const visible: Prisma.TournamentWhereInput = { OR: [{ communitySlug: community }, { isPartnership: true }, { isTest: true }, { isOfficial: false }] };
 
   return (
     <div className="min-h-screen bg-[#0f0f0f]">
       <Navbar />
+      {/* Re-renders this same URL when data changes: the selection is kept. */}
       <AutoRefresh url="/api/tournaments/version" intervalMs={10000} />
+      <Suspense fallback={null}><RememberJudgePage /></Suspense>
       <main className="max-w-2xl mx-auto px-4 py-6">
-        <nav className="flex gap-2 mb-5 text-sm" aria-label="Atalhos">
-          <a href="#minhas-partidas" className="flex-1 text-center min-h-[44px] inline-flex items-center justify-center rounded-xl border border-line bg-card text-gray-200 font-bold">Minhas partidas</a>
-          <a href="#torneios" className="flex-1 text-center min-h-[44px] inline-flex items-center justify-center rounded-xl border border-line bg-card text-gray-200 font-bold">Torneios</a>
-        </nav>
+        {!tournamentId
+          ? <TournamentsStep tab={tab} community={community} visible={visible} />
+          : <TournamentStep tab={tab} tournamentId={tournamentId} arena={arenaSel} visible={visible} session={session} />}
+      </main>
+    </div>
+  );
+}
 
-        <section id="minhas-partidas" aria-labelledby="minhas-titulo" className="mb-8 scroll-mt-20">
-          {!selTitle ? (
-            <>
-              <h1 id="minhas-titulo" className="text-xl font-bold text-white mb-1">Minhas partidas</h1>
-              <p className="text-gray-500 text-sm mb-3">Escolha a arena. O placar só abre quando você tocar em Arbitrar — nada começa sozinho.</p>
-              {groups.length === 0 ? (
-                <div className="text-center text-gray-500 py-8 border border-line rounded-2xl">Nenhuma partida para você arbitrar agora.</div>
-              ) : (
-                <ul className="flex flex-col gap-3">
-                  {groups.map((g) => (
-                    <li key={g.key} className="rounded-2xl border border-line bg-card p-4">
-                      <div className="text-2xl font-black text-white">{g.arena != null ? `Arena ${g.arena}` : "Sem arena definida"}</div>
-                      <div className="text-sm text-gray-300 mt-0.5 break-words">{g.tournamentName}</div>
-                      <div className="mt-1">{modeChip(g.tournamentId)}</div>
-                      <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-sm font-bold">
-                        <span className={g.live > 0 ? "text-green-300" : "text-gray-500"}>{g.live > 0 ? "● " : "○ "}{g.live} em andamento</span>
-                        <span className="text-gray-500" aria-hidden="true">·</span>
-                        <span className={g.waiting > 0 ? "text-amber-200" : "text-gray-500"}>{g.waiting > 0 ? "◐ " : "○ "}{g.waiting} aguardando</span>
-                      </div>
-                      {g.mine.length > 0 && <div className="mt-1 text-xs text-gray-400">{g.mine.length} atribuída{g.mine.length === 1 ? "" : "s"} a você</div>}
-                      <Link
-                        href={`/juiz?${keepTab}arena=${encodeURIComponent(g.key)}#minhas-partidas`}
-                        className="mt-3 w-full min-h-[48px] inline-flex items-center justify-center rounded-xl bg-brand-red text-white font-bold"
-                      >
-                        Ver partidas<span className="sr-only"> da {g.arena != null ? `arena ${g.arena}` : "partida sem arena"} · {g.tournamentName}</span>
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </>
-          ) : (
-            <>
-              <Link href={`/juiz${keepTab ? `?${keepTab.slice(0, -1)}` : ""}#minhas-partidas`} className="inline-flex items-center min-h-[44px] px-4 mb-3 rounded-xl border border-line bg-card text-gray-200 font-bold text-sm">
-                ← Voltar às arenas
+// ── Step 1: tournaments ──
+async function TournamentsStep({ tab, community, visible }: { tab: JudgeTab; community: string; visible: Prisma.TournamentWhereInput }) {
+  const all = await prisma.tournament.findMany({
+    where: { status: { in: ["IN_PROGRESS", "REGISTRATION"] }, ...visible },
+    select: { id: true, name: true, status: true, isTest: true, isOfficial: true, isPartnership: true, communitySlug: true, displayMode: true, _count: { select: { participants: true } } },
+    orderBy: { createdAt: "desc" },
+  });
+  const tabOf = (t: (typeof all)[number]): JudgeTab | null =>
+    t.isTest ? "teste" : !t.isOfficial ? "beyencontro" : t.communitySlug === community || t.isPartnership ? "oficial" : null;
+  const inTab = (k: JudgeTab) => all.filter((t) => tabOf(t) === k);
+  const running = inTab(tab).filter((t) => t.status === "IN_PROGRESS");
+  const waiting = inTab(tab).filter((t) => t.status === "REGISTRATION");
+  const TABS: { key: JudgeTab; label: string; empty: string }[] = [
+    { key: "oficial", label: "Oficiais", empty: "Nenhum torneio oficial em andamento agora." },
+    { key: "beyencontro", label: "BeyEncontros", empty: "Nenhum BeyEncontro em andamento agora." },
+    { key: "teste", label: "Teste", empty: "Nenhum torneio de teste em andamento." },
+  ];
+  return (
+    <>
+      <Crumbs items={[{ label: "Torneios" }]} />
+      <h1 className="text-xl font-bold text-white mb-1">Torneios ativos</h1>
+      <p className="text-gray-500 text-sm mb-4">Escolha o torneio, depois a arena e a partida. O placar só abre quando você tocar em Arbitrar.</p>
+      <div className="flex gap-2 mb-5" role="tablist" aria-label="Tipo de torneio">
+        {TABS.map((x) => (
+          <Link key={x.key} href={judgeHref({ tab: x.key })} role="tab" aria-selected={tab === x.key}
+            className={`flex-1 text-center min-h-[44px] inline-flex items-center justify-center px-1 rounded-xl text-sm font-bold ${tab === x.key ? "bg-[var(--accent)] text-black" : "bg-card text-gray-400 border border-line"}`}>
+            {x.label} ({inTab(x.key).filter((t) => t.status === "IN_PROGRESS").length})
+          </Link>
+        ))}
+      </div>
+      {running.length === 0 ? (
+        <Empty text={TABS.find((x) => x.key === tab)!.empty} action={{ href: judgeHref({ tab }), label: "Atualizar" }} />
+      ) : (
+        <ul className="flex flex-col gap-3">
+          {running.map((t) => (
+            <li key={t.id} className="rounded-2xl border border-line bg-card p-4">
+              <div className="text-lg font-black text-white break-words">{t.name}</div>
+              <div className="mt-1 flex flex-wrap gap-1.5 text-[11px] font-bold">
+                <Chip>{(t.communitySlug ?? "—").toUpperCase()}</Chip>
+                <Chip>{tournamentKind(t)}</Chip>
+                <Chip tone="ok">● Em andamento</Chip>
+                <ModeChip mode={t.displayMode} />
+              </div>
+              <div className="mt-1 text-xs text-gray-500">{t._count.participants} jogadores</div>
+              <Link href={judgeHref({ tab, tournamentId: t.id })} className="mt-3 w-full min-h-[48px] inline-flex items-center justify-center rounded-xl bg-brand-red text-white font-bold">
+                Ver arenas<span className="sr-only"> · {t.name}</span>
               </Link>
-              <h1 id="minhas-titulo" className="text-2xl font-black text-white">{selTitle.arena != null ? `Arena ${selTitle.arena}` : "Sem arena definida"}</h1>
-              <p className="text-sm text-gray-300 mb-1 break-words">{selTitle.tournament}</p>
-              {selTournamentId && <div className="mb-2">{modeChip(selTournamentId)}</div>}
-              {selected && (
-                <p className="text-sm font-bold mb-3">
-                  <span className="text-green-300">● {selected.live} em andamento</span> <span className="text-gray-500">·</span> <span className="text-amber-200">◐ {selected.waiting} aguardando</span>
-                </p>
-              )}
-              {!selected ? (
-                <div className="text-center text-gray-400 py-8 border border-line rounded-2xl">Nenhuma partida disponível nesta arena</div>
-              ) : (
-                <>
-                  {selected.mine.length > 0 && <MatchGroup title="Minhas partidas atribuídas" rows={selected.mine} me={me} onAir={onAir} highlight />}
-                  {selected.others.length > 0 && <MatchGroup title="Outras partidas que posso arbitrar" rows={selected.others} me={me} onAir={onAir} />}
-                </>
-              )}
-            </>
-          )}
-        </section>
-
-        <h2 id="torneios" className="text-xl font-bold text-white mb-1 scroll-mt-20">Torneios em andamento</h2>
-        <p className="text-gray-500 text-sm mb-4">Toque em um torneio para abrir os placares.</p>
-
-        <div className="flex gap-2 mb-5">
-          {TABS.map((x) => (
-            <Link key={x.key} href={x.href} className={tabClass(tab === x.key)}>
-              {x.label} ({live(x.key).length})
-            </Link>
+            </li>
           ))}
-        </div>
-
-        {running.length === 0 ? (
-          <div className="text-center text-gray-500 py-12 border border-line rounded-2xl">
-            {current.empty}
-            <div className="mt-3">
-              <Link href={current.href} className="text-[var(--accent)] font-semibold">Atualizar</Link>
-            </div>
-          </div>
-        ) : (
-          <ul className="flex flex-col gap-3">
-            {running.map((t) => (
-              <li key={t.id}>
-                <Link
-                  href={`/tournaments/${t.id}`}
-                  className="flex items-center justify-between gap-3 p-4 rounded-2xl bg-card border border-line hover:border-[var(--accent)] transition-colors"
-                >
-                  <div className="min-w-0">
-                    <div className="text-white font-bold truncate">{t.name}</div>
-                    <div className="text-gray-500 text-xs mt-0.5">{t._count.participants} jogadores</div>
-                    {t.status === "IN_PROGRESS" && <div className="mt-1">{modeChip(t.id)}</div>}
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    {tag(t)}
-                    <span className="text-[var(--accent)] text-xl">›</span>
-                  </div>
-                </Link>
+        </ul>
+      )}
+      {waiting.length > 0 && (
+        <section className="mt-8" aria-labelledby="aguardando">
+          <h2 id="aguardando" className="text-sm font-bold text-gray-400 mb-1">Aguardando início</h2>
+          <p className="text-xs text-gray-600 mb-3">A arbitragem é liberada quando o organizador iniciar.</p>
+          <ul className="flex flex-col gap-2">
+            {waiting.map((t) => (
+              <li key={t.id} className="p-3 rounded-xl bg-card border border-line opacity-70">
+                <div className="text-gray-300 font-semibold text-sm break-words">{t.name}</div>
+                <div className="mt-1 flex flex-wrap gap-1.5 text-[11px] font-bold">
+                  <Chip>{(t.communitySlug ?? "—").toUpperCase()}</Chip><Chip>{tournamentKind(t)}</Chip><Chip tone="wait">◐ Inscrições</Chip><ModeChip mode={t.displayMode} />
+                </div>
               </li>
             ))}
           </ul>
-        )}
+        </section>
+      )}
+    </>
+  );
+}
 
-        {waiting.length > 0 && (
-          <div className="mt-8">
-            <h2 className="text-sm font-bold text-gray-400 mb-1">Ainda não iniciados</h2>
-            <p className="text-xs text-gray-600 mb-3">Aparecem acima quando o organizador iniciar.</p>
-            <ul className="flex flex-col gap-2">
-              {waiting.map((t) => (
-                <li key={t.id} className="flex items-center justify-between gap-3 p-3 rounded-xl bg-card border border-line opacity-70">
-                  <div className="min-w-0">
-                    <div className="text-gray-300 font-semibold truncate text-sm">{t.name}</div>
-                    <div className="text-gray-600 text-xs mt-0.5">{t._count.participants} inscritos · aguardando início</div>
+// ── Steps 2 and 3: one tournament (its arenas, or one arena's matches) ──
+async function TournamentStep({ tab, tournamentId, arena, visible, session }: {
+  tab: JudgeTab; tournamentId: string; arena: ArenaSel | null; visible: Prisma.TournamentWhereInput;
+  session: NonNullable<Awaited<ReturnType<typeof getServerSession<typeof authOptions>>>>;
+}) {
+  const back = { href: judgeHref({ tab }), label: "← Voltar aos torneios" };
+  const t = await prisma.tournament.findFirst({
+    where: { id: tournamentId, ...visible },
+    select: { id: true, name: true, status: true, arenas: true, displayMode: true, format: true, swissRounds: true, organizerId: true, isOfficial: true, isTest: true, communitySlug: true, isPartnership: true, judgingMode: true },
+  });
+  if (!t) {
+    return (<><Crumbs items={[{ label: "Torneios", href: back.href }]} /><Empty text="Você não tem acesso a este torneio, ou ele não existe." action={back} /></>);
+  }
+  const crumbs = [{ label: "Torneios", href: back.href }, { label: t.name, href: arena != null ? judgeHref({ tab, tournamentId: t.id }) : undefined }, ...(arena != null ? [{ label: arenaLabel(arena) }] : [])];
+  if (t.status === "FINISHED") return (<><Crumbs items={crumbs} /><Title t={t} arena={arena} /><Empty text="Este torneio foi encerrado." action={back} /></>);
+  if (t.status !== "IN_PROGRESS") return (<><Crumbs items={crumbs} /><Title t={t} arena={arena} /><Empty text="Este torneio ainda não começou: a arbitragem é liberada quando o organizador iniciar." action={back} /></>);
+
+  // Matches of THIS tournament (and of this arena, at step 3), filtered by the
+  // same permission the scoring API enforces. Counters use exactly this list.
+  const actor = actorOf(session);
+  const me = session.user.id;
+  const [rows, entry] = await Promise.all([
+    prisma.match.findMany({
+      where: {
+        tournamentId: t.id, status: { in: ["IN_PROGRESS", "PENDING"] },
+        ...(arena === "sem" ? { arena: null } : typeof arena === "number" ? { arena } : {}),
+      },
+      select: {
+        id: true, tournamentId: true, status: true, round: true, arena: true, slot: true, judgeId: true, onAirAt: true, isThirdPlace: true, player1Id: true, player2Id: true,
+        player1: { select: { name: true, bladerName: true } }, player2: { select: { name: true, bladerName: true } },
+        judge: { select: { name: true, bladerName: true } },
+      },
+      orderBy: [{ round: "asc" }, { slot: "asc" }, { arena: "asc" }, { createdAt: "asc" }],
+      take: 400,
+    }),
+    prisma.tournamentParticipant.findFirst({ where: { userId: me, tournamentId: t.id, approved: { not: false } }, select: { id: true } }),
+  ]);
+  const playable = rows.filter((m) => m.player1Id !== m.player2Id && decideMatchOp(actor, { judgeId: m.judgeId, player1Id: m.player1Id, player2Id: m.player2Id, tournament: t, actorIsParticipant: !!entry }, "score").allowed);
+  const groups = groupByArena(playable.map((m) => ({ ...m, tournamentName: t.name })), me);
+
+  if (arena == null) {
+    const cards = arenaCards(t.arenas, groups.map((g) => ({ arena: g.arena, live: g.live, waiting: g.waiting })));
+    return (
+      <>
+        <Crumbs items={crumbs} />
+        <Link href={back.href} className="inline-flex items-center min-h-[44px] px-4 mb-3 rounded-xl border border-line bg-card text-gray-200 font-bold text-sm">{back.label}</Link>
+        <Title t={t} arena={null} />
+        {cards.length === 0 ? <Empty text="Nenhuma partida disponível neste torneio." action={back} /> : (
+          <ul className="grid gap-3 sm:grid-cols-2">
+            {cards.map((c) => {
+              const none = c.live + c.waiting === 0;
+              return (
+                <li key={String(c.arena)} className="rounded-2xl border border-line bg-card p-4">
+                  <div className="text-2xl font-black text-white">{arenaLabel(c.arena)}</div>
+                  <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-sm font-bold">
+                    <span className={c.live ? "text-green-300" : "text-gray-500"}>{c.live ? "● " : "○ "}{c.live} em andamento</span>
+                    <span className={c.waiting ? "text-amber-200" : "text-gray-500"}>{c.waiting ? "◐ " : "○ "}{c.waiting} aguardando</span>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">{tag(t)}</div>
+                  {none && <div className="mt-1 text-xs text-gray-500">Sem partidas disponíveis</div>}
+                  <Link href={judgeHref({ tab, tournamentId: t.id, arena: c.arena })} className={`mt-3 w-full min-h-[48px] inline-flex items-center justify-center rounded-xl font-bold ${none ? "border border-line text-gray-300" : "bg-brand-red text-white"}`}>
+                    Ver partidas<span className="sr-only"> · {arenaLabel(c.arena)}</span>
+                  </Link>
                 </li>
-              ))}
-            </ul>
-          </div>
+              );
+            })}
+          </ul>
         )}
-      </main>
+      </>
+    );
+  }
+
+  const g = groups[0] ?? null; // only this arena's matches were loaded
+  const backArenas = { href: judgeHref({ tab, tournamentId: t.id }), label: "← Voltar às arenas" };
+  const returnTo = judgeReturnFor(t.id, arena === "sem" ? null : arena, tab);
+  const onAir = (m: { onAirAt: Date | null }) => !!m.onAirAt && Date.now() - m.onAirAt.getTime() < 25000;
+  return (
+    <>
+      <Crumbs items={crumbs} />
+      <Link href={backArenas.href} className="inline-flex items-center min-h-[44px] px-4 mb-3 rounded-xl border border-line bg-card text-gray-200 font-bold text-sm">{backArenas.label}</Link>
+      <Title t={t} arena={arena} />
+      {g && <p className="text-sm font-bold mb-3"><span className="text-green-300">● {g.live} em andamento</span> <span className="text-gray-500">·</span> <span className="text-amber-200">◐ {g.waiting} aguardando</span></p>}
+      {!g ? <Empty text="Nenhuma partida disponível nesta arena." action={backArenas} /> : (
+        <>
+          {g.mine.length > 0 && <MatchGroup title="Minhas partidas atribuídas" rows={g.mine} me={me} onAir={onAir} t={t} returnTo={returnTo} highlight />}
+          {g.others.length > 0 && <MatchGroup title="Outras partidas que posso arbitrar" rows={g.others} me={me} onAir={onAir} t={t} returnTo={returnTo} />}
+        </>
+      )}
+    </>
+  );
+}
+
+type T = { id: string; name: string; displayMode: string | null; format: string; swissRounds: number | null };
+function Title({ t, arena }: { t: T; arena: ArenaSel | null }) {
+  return (
+    <div className="mb-3">
+      <h1 className="text-2xl font-black text-white break-words">{arena != null ? `${t.name} · ${arenaLabel(arena)}` : t.name}</h1>
+      <div className="mt-1"><ModeChip mode={t.displayMode} /></div>
     </div>
+  );
+}
+
+function Crumbs({ items }: { items: { label: string; href?: string }[] }) {
+  return (
+    <nav aria-label="Localização" className="mb-3 text-xs text-gray-400">
+      <ol className="flex flex-wrap items-center gap-1">
+        {items.map((it, i) => (
+          <li key={i} className="flex items-center gap-1 min-w-0">
+            {i > 0 && <span aria-hidden="true">›</span>}
+            {it.href ? <Link href={it.href} className="underline underline-offset-2 min-h-[32px] inline-flex items-center truncate max-w-[14rem]">{it.label}</Link>
+              : <span aria-current={i === items.length - 1 ? "page" : undefined} className="text-gray-200 font-bold truncate max-w-[14rem]">{it.label}</span>}
+          </li>
+        ))}
+      </ol>
+    </nav>
+  );
+}
+
+function Empty({ text, action }: { text: string; action?: { href: string; label: string } }) {
+  return (
+    <div className="text-center text-gray-400 py-10 border border-line rounded-2xl">
+      {text}
+      {action && <div className="mt-3"><Link href={action.href} className="inline-flex min-h-[44px] items-center px-4 rounded-xl border border-line text-gray-200 font-bold">{action.label}</Link></div>}
+    </div>
+  );
+}
+
+function Chip({ children, tone }: { children: React.ReactNode; tone?: "ok" | "wait" }) {
+  return <span className={`px-2 py-0.5 rounded-full border ${tone === "ok" ? "border-green-500/40 text-green-300" : tone === "wait" ? "border-amber-500/40 text-amber-200" : "border-line text-gray-300"}`}>{children}</span>;
+}
+function ModeChip({ mode }: { mode: string | null }) {
+  const m = effectiveDisplayMode(mode);
+  return (
+    <span className={`inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full border ${m === "ARENA" ? "border-sky-500/40 text-sky-200" : "border-emerald-500/40 text-emerald-200"}`}>
+      <span aria-hidden="true">{m === "ARENA" ? "📺" : "📱"}</span>{DISPLAY_MODE_LABEL[m]}
+    </span>
   );
 }
 
 type JudgeMatchRow = {
   id: string; tournamentId: string; status: string; round: number; arena: number | null; judgeId: string | null; onAirAt: Date | null; isThirdPlace: boolean;
   player1: { name: string; bladerName: string | null }; player2: { name: string; bladerName: string | null };
-  tournament: { name: string; format: string; swissRounds: number | null };
+  judge: { name: string; bladerName: string | null } | null;
 };
 
-function MatchGroup({ title, rows, me, onAir, highlight = false }: { title: string; rows: JudgeMatchRow[]; me: string; onAir: (m: JudgeMatchRow) => boolean; highlight?: boolean }) {
+function MatchGroup({ title, rows, me, onAir, t, returnTo, highlight = false }: { title: string; rows: JudgeMatchRow[]; me: string; onAir: (m: JudgeMatchRow) => boolean; t: T; returnTo: string; highlight?: boolean }) {
   return (
     <div className="mb-4">
       <h2 className="text-sm font-bold text-gray-300 mb-2">{title}</h2>
@@ -273,20 +291,15 @@ function MatchGroup({ title, rows, me, onAir, highlight = false }: { title: stri
           const situation = live ? (onAir(m) ? "Em andamento · placar aberto" : "Em andamento") : otherJudgeOpen ? "Placar aberto por outro juiz" : m.judgeId ? "Aguardando chamada" : "Aguardando juiz";
           return (
             <li key={m.id} className={`rounded-2xl border p-3 ${highlight ? "border-[var(--accent)] bg-card" : "border-line bg-card"}`}>
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-400">
-                <span className="font-bold text-gray-200">{m.arena != null ? `Arena ${m.arena}` : "Sem arena definida"}</span>
-                <span>·</span>
-                <span>{matchPhaseLabel({ format: m.tournament.format, round: m.round, swissRounds: m.tournament.swissRounds, isThirdPlace: m.isThirdPlace })}</span>
-                <span>·</span>
-                <span className="truncate max-w-[50%]">{m.tournament.name}</span>
-              </div>
+              <div className="text-xs text-gray-400">{matchPhaseLabel({ format: t.format, round: m.round, swissRounds: t.swissRounds, isThirdPlace: m.isThirdPlace })}</div>
               <div className="mt-1 text-base font-bold text-white break-words">
                 {m.player1.bladerName || m.player1.name} <span className="text-gray-500">×</span> {m.player2.bladerName || m.player2.name}
               </div>
+              {m.judge && <div className="text-xs text-gray-400 mt-0.5">Juiz: {m.judge.bladerName || m.judge.name}{m.judgeId === me ? " (você)" : ""}</div>}
               <div className="mt-2 flex items-center justify-between gap-2">
                 <span className={`text-xs font-bold ${live ? "text-green-300" : "text-gray-400"}`}>{live ? "● " : "○ "}{situation}</span>
                 <Link
-                  href={`/tournaments/${m.tournamentId}?aba=partidas&placar=${m.id}`}
+                  href={`/tournaments/${m.tournamentId}?aba=partidas&placar=${m.id}&voltar=${encodeURIComponent(returnTo)}`}
                   className="shrink-0 min-h-[44px] inline-flex items-center px-4 rounded-xl bg-brand-red text-white font-bold text-sm"
                 >
                   {live && m.judgeId === me ? "Continuar arbitragem" : "Arbitrar"}
