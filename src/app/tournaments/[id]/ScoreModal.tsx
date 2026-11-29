@@ -1,5 +1,7 @@
 "use client";
 
+import OpeningSteps, { type VarPhase } from "./OpeningSteps";
+import { openingPlan, parseVarPref, varPrefKey, type OpeningPlan, type VarPref } from "@/lib/openingSteps";
 import { useState, useEffect, useCallback, useRef, useId, Component, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { claimScore, releaseScore, scoreOwner, useScoreOwner } from "@/lib/client/scoreOwner";
@@ -520,8 +522,31 @@ export default function ScoreModal({
   const legacyNoSides = !!state && !state.matchFinished && !state.xSidePlayerId && battlesPlayed;
   const [sidesOpen, setSidesOpen] = useState(false);
   const sidesChooser = needSides || (sidesOpen && !state?.matchFinished && (!battlesPlayed || legacyNoSides));
+  // ── Opening steps (docs/ABERTURA-PLACAR.md): "1 de 2 · VAR", "2 de 2 · Lados".
+  // Decided ONCE per opening, from the server state + this device's VAR choice
+  // for this match. Answering never starts a battle, a recording or a command.
+  const [plan, setPlan] = useState<OpeningPlan | null>(null);
+  const [gateStep, setGateStep] = useState<"var" | "sides" | null>(null);
+  const [varPhase, setVarPhase] = useState<VarPhase>("ask");
+  const planDoneRef = useRef(false);
+  useEffect(() => {
+    if (open) return;
+    planDoneRef.current = false; setPlan(null); setGateStep(null); setVarPhase("ask");
+  }, [open]);
+  useEffect(() => {
+    if (!open || !state || planDoneRef.current) return;
+    planDoneRef.current = true;
+    let pref: VarPref = null;
+    try { pref = parseVarPref(localStorage.getItem(varPrefKey(matchId))); } catch { /* preference only */ }
+    const p = openingPlan({ finished: !!state.matchFinished, battlesPlayed, sidesSet: !!state.xSidePlayerId, varPref: pref, cameraLive: !!replay.stream });
+    setPlan(p);
+    setGateStep(p.varStep ? "var" : p.sidesStep ? "sides" : null);
+    diag("placar", `abertura: VAR ${p.varStep ?? "—"}, lados ${p.sidesStep ? "pendentes" : "definidos"}`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, state]);
+  const gateVisible = !!state && !state.matchFinished && (gateStep === "var" || (gateStep === "sides" && needSides));
   const revealScoring = gateReady && startedKey === startKey;
-  const showStart = gateReady && startedKey !== startKey && !sidesChooser;
+  const showStart = gateReady && startedKey !== startKey && !sidesChooser && !gateVisible;
   const waitingOrders = isDeck && trioReady && !bothOrders;
   const waitingTrio = plusOne && !trioReady;
   // Judge-only, deck formats: optional identification of the Beyblade of this
@@ -1093,8 +1118,33 @@ export default function ScoreModal({
     void scr.enterFullscreen();
     setForceStandard(false); // an explicit "Modo câmera" always wins over a fixed standard view
     setCameraMode(true);
+    try { localStorage.setItem(varPrefKey(matchId), "on"); } catch { /* preference only */ }
     if (!replay.stream && replay.status !== "starting") void replay.enableCamera();
   };
+  // ── Opening step handlers ──
+  const saveVarPref = (v: "on" | "off") => { try { localStorage.setItem(varPrefKey(matchId), v); } catch { /* preference only */ } };
+  const afterVar = () => { setGateStep(plan?.sidesStep && needSides ? "sides" : null); };
+  const varYes = () => { saveVarPref("on"); setVarPhase(replay.stream ? "ready" : "preparing"); enterVar(); };
+  const varRetry = () => { setVarPhase("preparing"); replay.dismissMessage(); void replay.enableCamera(); };
+  const varNo = () => {
+    saveVarPref("off");
+    setCameraMode(false); // standard scoreboard; "Ativar VAR" stays in the menu
+    if (replay.stream && !replayBusy) void replay.disableCamera();
+    if (replay.status === "error") replay.dismissMessage();
+    setVarPhase("ask");
+    afterVar();
+  };
+  const backToVar = () => {
+    setPlan((p) => (p ? { ...p, varStep: p.varStep ?? "ask" } : p));
+    setVarPhase(replay.stream ? "ready" : "ask");
+    setGateStep("var");
+  };
+  useEffect(() => {
+    if (gateStep !== "var" || varPhase !== "preparing") return;
+    if (replay.stream) setVarPhase("ready");
+    else if (replay.status === "error") setVarPhase("error");
+  }, [gateStep, varPhase, replay.stream, replay.status]);
+
   /** Back to a safe, usable state without closing the match or reloading. */
   const restoreStandardView = () => {
     setForceStandard(true);
@@ -1908,10 +1958,15 @@ export default function ScoreModal({
         // centred at a comfortable width. Tapping outside no longer closes it
         // (a stray tap used to drop the judge out mid-match); use the ✕.
         <div ref={fsRef} className={`fixed inset-0 z-50 flex flex-col overscroll-contain ${cameraMode ? "bg-[#0B0F14] overflow-y-auto" : "bg-app"}`}>
+          {/* While the opening steps are on screen, the scoreboard underneath is
+              inert: no tap, no focus, nothing read by a screen reader. */}
           {cameraMode ? (
+            <div inert={gateVisible} className="contents">
             <CameraModeBoundary onStandard={restoreStandardView} onExitFs={() => void fsExit("usuario")}>{cameraView}</CameraModeBoundary>
+            </div>
           ) : (
           <div
+            inert={gateVisible}
             role="dialog"
             aria-modal="true"
             aria-label="Placar da partida"
@@ -1925,6 +1980,23 @@ export default function ScoreModal({
             </div>
             {footer}
           </div>
+          )}
+          {gateVisible && !setupOpen && plan && (
+            <OpeningSteps
+              step={gateStep === "var" ? "var" : "sides"}
+              total={(plan.varStep ? 1 : 0) + (plan.sidesStep ? 1 : 0)}
+              varKind={plan.varStep ?? "ask"}
+              varPhase={varPhase}
+              cameraMessage={replay.message}
+              stream={replay.stream}
+              onYes={varYes} onNo={varNo} onRetry={varRetry}
+              onFraming={() => setSetupOpen(true)} onVarDone={afterVar}
+              player1={player1} player2={player2}
+              pick={sidesPick} onPick={(id) => { setSidesPick(id); setSidesErr(null); }}
+              busy={sidesBusy} error={sidesErr} blocked={!!pending}
+              onSave={saveSides} onBack={backToVar}
+              judgeOnly={judgeOnly} maxSets={maxSets}
+            />
           )}
           {settingsOpen && (
             <VarSettings
