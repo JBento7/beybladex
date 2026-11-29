@@ -26,6 +26,7 @@ export type CamStatus = "off" | "starting" | "ready" | "recording" | "paused" | 
 
 type ActiveRec = {
   clipId: string;
+  capture: ClipMeta["capture"];
   battle: string;
   setNumber: number;
   battleNo: number;
@@ -49,6 +50,13 @@ const newClipId = () => (typeof crypto !== "undefined" && "randomUUID" in crypto
 
 export function cameraSupported(): boolean {
   return typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia && typeof window !== "undefined" && typeof window.MediaRecorder !== "undefined" && replayStorageSupported();
+}
+
+/** Camera size and screen orientation now (end of a clip). */
+function endCapture(stream: MediaStream | null): { endWidth: number | null; endHeight: number | null; orientationEnd: string | null } {
+  let w: number | null = null, h: number | null = null;
+  try { const st = stream?.getVideoTracks()[0]?.getSettings(); w = st?.width ?? null; h = st?.height ?? null; } catch { /* track gone */ }
+  return { endWidth: w, endHeight: h, orientationEnd: typeof screen !== "undefined" ? screen.orientation?.type ?? null : null };
 }
 
 export function useReplayRecorder({ ownerId, tournamentId, matchId, active }: { ownerId: string | null; tournamentId: string; matchId: string; active: boolean }) {
@@ -137,6 +145,8 @@ export function useReplayRecorder({ ownerId, tournamentId, matchId, active }: { 
               status: opts.voided ? "KEPT" : interrupted ? "INTERRUPTED" : "AVAILABLE",
               ...(opts.voided ? { voided: true } : {}),
               durationMs: activeMs(rec, Date.now()),
+              // camera size and screen orientation at the END (a rotation mid-clip shows here)
+              capture: rec.capture ? { ...rec.capture, ...endCapture(streamRef.current) } : rec.capture,
               endReason: rec.storageFailed ? "storage" : rec.endReason ?? null,
             });
             if (saved && saved.chunks === 0) { await deleteClips([rec.clipId]); saved = null; }
@@ -180,6 +190,9 @@ export function useReplayRecorder({ ownerId, tournamentId, matchId, active }: { 
     const preset = QUALITY[q ?? qualityRef.current];
     const video: MediaTrackConstraints = {
       width: { ideal: preset.width }, height: { ideal: preset.height }, frameRate: { ideal: preset.fps },
+      // horizontal is only a PREFERENCE: phones may still deliver portrait frames
+      // (page in portrait) — checked before recording, never assumed.
+      aspectRatio: { ideal: preset.width / preset.height },
       ...(devId ? { deviceId: { exact: devId } } : { facingMode: { ideal: "environment" } }),
     };
     try {
@@ -261,7 +274,7 @@ export function useReplayRecorder({ ownerId, tournamentId, matchId, active }: { 
         durationMs: 0, sizeBytes: 0, mimeType: recorder.mimeType || mimeType || "video/webm", status: "RECORDING", endReason: null, chunks: 0,
       };
       try { await putClip(meta); } catch (e) { return { ok: false, error: cameraErrorMessage(e) }; }
-      const rec: ActiveRec = { clipId: meta.id, battle: id, setNumber, battleNo: battle, attempt, pausedAt: null, pausedTotal: 0, recorder, seq: 0, writes: Promise.resolve(), startedAt: Date.now(), stopping: null, endReason: null, storageFailed: false, limitTimer: null };
+      const rec: ActiveRec = { clipId: meta.id, capture: meta.capture, battle: id, setNumber, battleNo: battle, attempt, pausedAt: null, pausedTotal: 0, recorder, seq: 0, writes: Promise.resolve(), startedAt: Date.now(), stopping: null, endReason: null, storageFailed: false, limitTimer: null };
       recorder.ondataavailable = (ev) => {
         if (!ev.data || ev.data.size === 0) return;
         const seq = rec.seq++;
@@ -455,6 +468,13 @@ export function useReplayRecorder({ ownerId, tournamentId, matchId, active }: { 
     return () => { cancelled = true; };
   }, [active, ownerId, refresh]);
 
+  /** Size of the SAVED file as the player decoded it (diagnostics only — the file is never changed). */
+  const noteFileDims = useCallback(async (clip: ClipMeta, w: number, h: number) => {
+    if (!w || !h || (clip.capture?.fileWidth === w && clip.capture?.fileHeight === h)) return;
+    try { await updateClip(clip.id, { capture: { ...(clip.capture ?? { width: null, height: null, frameRate: null, zoom: null, torch: null, configId: null }), fileWidth: w, fileHeight: h } }); } catch { /* diagnostics only */ }
+    await refresh();
+  }, [refresh]);
+
   const markKept = useCallback(async (id: string, kept: boolean) => {
     await updateClip(id, { status: kept ? "KEPT" : "AVAILABLE" });
     await refresh();
@@ -472,7 +492,7 @@ export function useReplayRecorder({ ownerId, tournamentId, matchId, active }: { 
     status, message, notice, pauseKind, devices, deviceId, quality, clips, elapsed, lastClipId, storage, stream, armed,
     enableCamera, disableCamera, selectDevice, setQuality, beginClip, discardClip, commitBattle, stopRecording, isRecording,
     pause, resume, reviewSegment, annulAttempt, canNativePause,
-    markKept, deleteMany, listAllOwn, blobOf, refresh,
+    markKept, deleteMany, listAllOwn, blobOf, refresh, noteFileDims,
     dismissMessage: () => { setMessage(null); if (status === "error") setStatus(streamLive() ? "ready" : "off"); },
     dismissNotice: () => setNotice(null),
   };

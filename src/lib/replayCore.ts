@@ -35,7 +35,7 @@ export type ClipMeta = {
   voided?: boolean;
   /** What the camera REPORTED when the clip started (docs/CAMERA-ARENA.md):
    *  effective size, frame rate, zoom, torch, and the framing setup id. */
-  capture?: { width: number | null; height: number | null; frameRate: number | null; zoom: number | null; torch: boolean | null; configId: string | null } | null;
+  capture?: CaptureMeta | null;
   createdAt: number;
   durationMs: number;
   sizeBytes: number;
@@ -211,5 +211,50 @@ export function cameraErrorMessage(e: unknown): string {
 /** Seek steps offered in the player — seconds, never "frames": the device
  *  doesn't guarantee frame-accurate seeking. */
 export const SEEK_STEPS = [-1, -0.2, 0.2, 1] as const;
-export const SPEEDS = [1, 0.5, 0.25] as const;
+export const SPEEDS = [0.25, 0.5, 0.75, 1, 1.5, 2] as const;
 export const speedLabel = (s: number) => `${String(s).replace(".", ",")}×`;
+const SPEED_WORD: Record<string, string> = { "0.25": "câmera lenta", "0.5": "lento", "0.75": "um pouco lento", "1": "normal", "1.5": "rápido", "2": "acelerado" };
+/** "0,25× — câmera lenta", "1× — normal", "2× — acelerado". */
+export const speedLabelLong = (s: number) => `${speedLabel(s)}${SPEED_WORD[String(s)] ? ` — ${SPEED_WORD[String(s)]}` : ""}`;
+
+/** What the camera / file REPORTED (docs/VAR.md §orientação). Never assumed. */
+export type CaptureMeta = {
+  width: number | null; height: number | null; frameRate: number | null; zoom: number | null; torch: boolean | null; configId: string | null;
+  /** screen.orientation.type when the clip started / ended. */
+  orientation?: string | null; orientationEnd?: string | null;
+  /** Live preview element size after loadedmetadata. */
+  previewWidth?: number | null; previewHeight?: number | null;
+  /** Camera size (getSettings) when the clip ended. */
+  endWidth?: number | null; endHeight?: number | null;
+  /** videoWidth/videoHeight of the SAVED file, measured when it was opened. */
+  fileWidth?: number | null; fileHeight?: number | null;
+};
+
+export type Shape = "horizontal" | "vertical" | "quadrado" | "desconhecido";
+export function shapeOf(w: number | null | undefined, h: number | null | undefined): Shape {
+  if (!w || !h) return "desconhecido";
+  return w > h ? "horizontal" : h > w ? "vertical" : "quadrado";
+}
+
+/**
+ * Why a clip looks the way it does — kept apart: the CAMERA output (start/end),
+ * the SAVED file as the player decodes it, and the screen orientation. A file
+ * whose shape differs from the camera's means the player applied rotation
+ * metadata. Nothing here rotates anything.
+ */
+export function orientationVerdict(c: CaptureMeta | null | undefined): { file: Shape; camera: Shape; note: string } {
+  const camera = shapeOf(c?.width, c?.height);
+  const file = shapeOf(c?.fileWidth, c?.fileHeight);
+  let note = "";
+  if (camera === "vertical") note = "A câmera entregou imagem vertical (celular em pé ou página em retrato quando o trecho começou).";
+  else if (c?.endWidth && c?.endHeight && shapeOf(c.endWidth, c.endHeight) !== camera && camera !== "desconhecido") note = "A orientação da câmera mudou durante o trecho.";
+  else if (file !== "desconhecido" && camera !== "desconhecido" && file !== camera) note = "O reprodutor aplicou metadados de rotação do arquivo.";
+  else if (file === "horizontal") note = "Arquivo horizontal.";
+  return { file, camera, note };
+}
+
+/** "Gravando 00:12" style clock (minutes always two digits). */
+export function clock(ms: number): string {
+  const s = Math.max(0, Math.floor((Number.isFinite(ms) ? ms : 0) / 1000));
+  return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+}

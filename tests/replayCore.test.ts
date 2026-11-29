@@ -76,3 +76,19 @@ test("camera errors map to plain messages", () => {
   assert.match(cameraErrorMessage({ name: "QuotaExceededError" }), /espaço/);
   assert.match(cameraErrorMessage(new Error("x")), /Não foi possível/);
 });
+
+test("VAR: speeds with words, clock, orientation kept apart (no assumed rotation)", async () => {
+  const { SPEEDS, speedLabelLong, clock, orientationVerdict } = await import("../src/lib/replayCore.ts");
+  assert.deepEqual([...SPEEDS], [0.25, 0.5, 0.75, 1, 1.5, 2]);
+  assert.equal(speedLabelLong(0.25), "0,25× — câmera lenta");
+  assert.equal(speedLabelLong(1), "1× — normal");
+  assert.equal(speedLabelLong(2), "2× — acelerado");
+  assert.equal(clock(12_000), "00:12");
+  const base = { frameRate: 30, zoom: null, torch: null, configId: null };
+  assert.equal(orientationVerdict({ ...base, width: 720, height: 1280 }).camera, "vertical");
+  assert.match(orientationVerdict({ ...base, width: 720, height: 1280 }).note, /vertical/);
+  assert.match(orientationVerdict({ ...base, width: 1280, height: 720, endWidth: 720, endHeight: 1280 }).note, /mudou durante/);
+  assert.match(orientationVerdict({ ...base, width: 1280, height: 720, fileWidth: 720, fileHeight: 1280 }).note, /metadados de rotação/);
+  assert.equal(orientationVerdict({ ...base, width: 1280, height: 720, fileWidth: 1280, fileHeight: 720 }).file, "horizontal");
+  assert.equal(orientationVerdict(null).file, "desconhecido", "old clips: nothing assumed");
+});

@@ -23,15 +23,16 @@ import { DISPLAY_MODE_LABEL, effectiveDisplayMode } from "@/lib/displayMode";
 import { useSession } from "next-auth/react";
 import { useReplayRecorder } from "@/lib/client/useReplayRecorder";
 import type { ClipMeta } from "@/lib/replayCore";
-import { CameraLive, CameraMenu, LayoutChoice, PlayerColumn, ScreenDiagnostics } from "./CameraModeLayout";
+import { CameraLive, PlayerColumn, ScreenDiagnostics, VarSettings } from "./CameraModeLayout";
 import { useScreen } from "@/lib/client/useScreen";
-import { LAYOUT_PREF_KEY, ROTATE_HINT, chooseLayout, parseLayoutPref, type LayoutPref } from "@/lib/screenLayout";
-import { CameraStartPrompt, FramingCheckPrompt, MatchEndRecordings, MatchRecordings, ReplayBar, ReplayPlayer } from "./ReplayUI";
+import { LAYOUT_PREF_KEY, chooseLayout, parseLayoutPref, type LayoutPref } from "@/lib/screenLayout";
+import { CameraStartPrompt, FramingCheckPrompt, MatchEndRecordings, MatchRecordings, ReplayBar, ReplayPlayer, TorchButton } from "./ReplayUI";
 import dynamic from "next/dynamic";
 import { useCameraControls } from "@/lib/client/useCameraControls";
 // Camera setup for the arena: its code (and the detection Worker) loads only when opened.
 const CameraSetup = dynamic(() => import("./CameraSetup"), { ssr: false, loading: () => null });
 import { REDUEL_CONFIRM_TEXT, attemptKey } from "@/lib/reduelRules";
+import { orientationVerdict, shapeOf } from "@/lib/replayCore";
 
 // Finish buttons in the Beyblade X scoreboard order.
 const FINISH_BTNS: { type: FinishType; label: string }[] = [
@@ -272,7 +273,6 @@ export default function ScoreModal({
   useEffect(() => { if (open) diag("layout", cameraMode ? "câmera" : "padrão"); }, [open, cameraMode]);
   const setCameraMode = (v: boolean) => setLayoutPref(v ? "camera" : "padrao");
   const [diagOpen, setDiagOpen] = useState(false);
-  const [stdMenu, setStdMenu] = useState(false);
   // A newer deploy is live: offer a reload — only at a safe moment.
   const [newVersion, setNewVersion] = useState(false);
   useEffect(() => {
@@ -284,7 +284,13 @@ export default function ScoreModal({
     document.addEventListener("visibilitychange", check);
     return () => { clearInterval(t); document.removeEventListener("visibilitychange", check); };
   }, [open]);
-  const [camMenu, setCamMenu] = useState(false);
+  // One "Ajustes" panel for both layouts (VAR settings, layout, diagnostics).
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [stdPreview, setStdPreview] = useState(true);
+  // The camera delivers VERTICAL frames (page/phone upright): asked once
+  // before recording — never assumed horizontal because the UI is.
+  const [orientPrompt, setOrientPrompt] = useState<"judge" | "countdown" | null>(null);
+  const verticalOkRef = useRef(false);
   const [guides, setGuides] = useState(false);
   const [panelManual, setPanelManual] = useState(false);
 
@@ -785,6 +791,8 @@ export default function ScoreModal({
   // stops here with a warning offering "Iniciar sem gravação".
   async function cameraBeforeStart(kind: "judge" | "countdown", skip: boolean): Promise<{ go: boolean; clipId?: string; reused?: boolean }> {
     if (skip || camSkipped || !replay.armed) return { go: true };
+    const capW = cam.settings?.width ?? 0, capH = cam.settings?.height ?? 0;
+    if (capH > capW && !verticalOkRef.current && !replay.isRecording()) { setOrientPrompt(kind); return { go: false }; }
     // The framing was confirmed but the device moved/rotated or the camera
     // changed: ask for a new check before the NEXT recording (never blocks
     // the battle: "Gravar assim mesmo" / "Iniciar sem gravação").
@@ -1062,19 +1070,21 @@ export default function ScoreModal({
 
   // Straight from the tap; result checked by fullscreenchange (lib/client/useScreen).
   const goFullscreen = () => { void scr.enterFullscreen(); };
+  /** "Modo câmera": from the tap — full screen + landscape lock (if any) through
+   *  the single controller, the VAR layout, and the camera if it's off. Never
+   *  starts a battle or a recording. Works even if full screen/lock are refused. */
+  const enterVar = () => {
+    void scr.enterFullscreen();
+    setCameraMode(true);
+    if (!replay.stream && replay.status !== "starting") void replay.enableCamera();
+  };
   /** Back to a safe, usable state without closing the match or reloading. */
   const restoreStandardView = () => {
     setForceStandard(true);
-    setCamMenu(false); setStdMenu(false); setSetupOpen(false); setReplayClip(null); setPanelManual(false); setDiagOpen(false);
+    setSettingsOpen(false); setSetupOpen(false); setReplayClip(null); setPanelManual(false); setDiagOpen(false);
     void fsExit("usuario");
     diag("placar", "visualização padrão restaurada");
   };
-  const fsButton = (
-    <button type="button" onClick={() => (scr.isFullscreen ? void scr.exitFullscreen() : goFullscreen())} aria-pressed={scr.isFullscreen}
-      className="min-h-[44px] min-w-[44px] px-2 rounded-lg border border-line text-gray-100 text-sm font-bold whitespace-nowrap">
-      {scr.isFullscreen ? "⤡ Sair da tela cheia" : "⛶ Tela cheia"}
-    </button>
-  );
   const safeToReload = !replayBusy && !pending;
   const updateBanner = newVersion ? (
     <div role="status" className="rounded-lg border border-[#38BDF8]/60 bg-[#38BDF8]/10 px-2 py-1 text-[12px] text-gray-100 flex flex-wrap items-center gap-2">
@@ -1101,20 +1111,11 @@ export default function ScoreModal({
     <div className="shrink-0 px-3 sm:px-5 pt-2 pb-2 border-b border-line bg-app">
       <div className="flex items-center gap-2">
         <p className="flex-1 min-w-0 text-sm sm:text-base font-bold text-white leading-tight break-words">{headerLine}</p>
-        <div className="relative shrink-0">
-          <button type="button" onClick={() => setStdMenu((v) => !v)} aria-expanded={stdMenu} aria-label="Menu do placar" className="h-11 min-w-[44px] px-3 rounded-full bg-card border border-line text-gray-200 text-sm font-bold">⋯</button>
-          {stdMenu && (
-            <div role="dialog" aria-label="Menu do placar" className="absolute right-0 top-12 z-40 w-[min(300px,calc(100vw-16px))] rounded-xl border border-line bg-[#151B23] p-3 grid gap-2 shadow-xl">
-              <LayoutChoice pref={layoutPref} onPref={(p) => { setLayoutPref(p); setStdMenu(false); }} />
-              {fsButton}
-              <button type="button" onClick={() => { setDiagOpen(true); setStdMenu(false); }} className="min-h-[44px] rounded-lg border border-line text-left px-3 text-sm text-gray-200">🛈 Diagnóstico de tela</button>
-            </div>
-          )}
-        </div>
+        <button type="button" onClick={() => setSettingsOpen(true)} aria-label="Ajustes" className="shrink-0 h-11 min-w-[44px] px-3 rounded-full bg-card border border-line text-gray-200 text-sm font-bold">⚙</button>
         {state && (
           <button
             type="button"
-            onClick={() => setCameraMode(true)}
+            onClick={enterVar}
             aria-label="Modo câmera"
             title="Modo câmera: câmera no centro e jogadores nas laterais"
             className="shrink-0 h-11 min-w-[44px] px-3 flex items-center justify-center rounded-full bg-card border border-line text-gray-200 hover:text-white text-sm font-bold"
@@ -1231,18 +1232,32 @@ export default function ScoreModal({
               <p role="status" className="mb-2 rounded-lg border border-amber-500/50 bg-amber-500/10 px-2 py-1 text-[12px] text-amber-100">{scr.message} <button type="button" className="underline min-h-[44px] px-1" onClick={scr.dismissMessage}>ok</button></p>
             )}
             {!cameraMode && replay.stream && layoutPref === "auto" && state && !state.matchFinished && (
-              <p className="mb-1 text-[12px] text-gray-400">Deite o aparelho para o modo câmera. {ROTATE_HINT}</p>
+              <p className="mb-1 text-[12px] text-gray-400">Deite o celular para usar o VAR em paisagem.</p>
             )}
             {/* Local replay camera (optional; never covers names, points or buttons) */}
             {state && !state.matchFinished && !camSkipped && !cameraMode && (
               <ReplayBar
                 r={replay}
                 cam={cam}
-                onSetup={() => setSetupOpen(true)}
+                onCameraMode={enterVar}
+                onVideos={() => setRecsOpen(true)}
+                onSettings={() => setSettingsOpen(true)}
+                showPreview={stdPreview}
                 onReviewLast={() => { const c = replay.clips.find((x) => x.id === replay.lastClipId); if (c) setReplayClip(c); }}
                 onReviewSegment={async () => { const c = await replay.reviewSegment(); if (c) setReplayClip(c); }}
                 onReduel={revealScoring && !starting ? askReduel : undefined}
               />
+            )}
+            {orientPrompt && state && !state.matchFinished && (
+              <div role="alert" className="mb-3 rounded-xl border border-amber-500/50 bg-amber-500/10 px-3 py-3 text-sm text-amber-100">
+                <div className="font-bold">A câmera está na vertical</div>
+                <div className="mt-0.5">Deite o celular (com a rotação automática ligada) para gravar na horizontal. Depois toque em iniciar de novo.</div>
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  <button type="button" onClick={() => { const k = orientPrompt; setOrientPrompt(null); verticalOkRef.current = true; if (k === "judge") void startJudgeOnly(); else void sendCommand("countdown"); }} className="min-h-[44px] rounded-lg border border-amber-400/60 font-bold">Gravar na vertical mesmo</button>
+                  <button type="button" onClick={() => { const k = orientPrompt; setOrientPrompt(null); if (k === "judge") void startJudgeOnly(true); else void sendCommand("countdown", undefined, true); }} className="min-h-[44px] rounded-lg border border-line font-bold text-gray-200">Iniciar sem gravação</button>
+                </div>
+                <button type="button" onClick={() => setOrientPrompt(null)} className="mt-2 w-full min-h-[44px] text-xs text-gray-300 underline">Fechar (vou deitar o celular)</button>
+              </div>
             )}
             {framingPrompt && state && !state.matchFinished && (
               <FramingCheckPrompt
@@ -1716,7 +1731,7 @@ export default function ScoreModal({
   const pausedNow = replay.status === "paused";
   const sideOfId = (id: string): "B" | "X" | null => (bSideId ? (id === bSideId ? "B" : "X") : null);
   const sideText = (id: string) => { const sd = sideOfId(id); return sd === "B" ? "B SIDE" : sd === "X" ? "X SIDE" : "Lado a definir"; };
-  const panelForced = !state || state.matchFinished || !!err || !!framingPrompt || !!camPrompt || !!reduelUi || sidesChooser
+  const panelForced = !state || state.matchFinished || !!err || !!framingPrompt || !!camPrompt || !!orientPrompt || !!reduelUi || sidesChooser
     || (!revealScoring && (waitingOrders || waitingTrio || (plusOne && !!trio && !trio.locked)))
     || !!startErr || (!!cmd && (cmd.phase === "failed" || cmd.phase === "refused"));
   const panelOpen = panelForced || panelManual || recsOpen;
@@ -1729,26 +1744,18 @@ export default function ScoreModal({
   const cameraView = (
     <div className="lbl-cam" role="dialog" aria-modal="true" aria-label="Placar da partida — modo câmera">
       <header className="lbl-cam-head relative flex items-center gap-1.5 min-h-[44px] rounded-xl bg-[#151B23] border border-line px-2">
-        <p className="flex-1 min-w-0 truncate text-[12px] sm:text-sm font-bold text-white" title={headerLine}>{headerLine}</p>
+        <p className="flex-1 min-w-0 truncate text-sm font-bold text-white" title={headerLine}>{state ? `Arena ${state.arena} · Set ${currentSetNum}` : "Carregando…"}</p>
         <span className={`hidden sm:inline-flex rounded-full border px-2 py-0.5 text-[12px] ${tone[srv === "connected" ? "ok" : srv === "reconnecting" ? "wait" : "bad"]}`}>
           {icon[srv === "connected" ? "ok" : srv === "reconnecting" ? "wait" : "bad"]} {srv === "connected" ? "Servidor" : srv === "reconnecting" ? "Reconectando" : "Sem conexão"}
         </span>
         <span className={`sm:hidden text-[12px] ${tone[srv === "connected" ? "ok" : srv === "reconnecting" ? "wait" : "bad"]}`} aria-label={srv === "connected" ? "Servidor conectado" : srv === "reconnecting" ? "Reconectando" : "Sem conexão"}>{icon[srv === "connected" ? "ok" : srv === "reconnecting" ? "wait" : "bad"]}</span>
         {pending && <span className="rounded-full border border-amber-500/50 px-2 py-0.5 text-[12px] text-amber-200">◐ Pendente</span>}
         {!judgeOnly && arena && <span className={`hidden md:inline-flex rounded-full border px-2 py-0.5 text-[12px] ${tel === "connected" ? tone.ok : tone.wait}`}>📺 {tel === "connected" ? "Telão" : "Telão sem confirmação"}</span>}
-        <span className="hidden sm:inline text-[12px] text-gray-300">{replay.stream ? (recNow ? "● REC" : pausedNow ? "❚❚ Pausada" : "📷 Câmera") : "📷 Desativada"}</span>
-        <span className="hidden sm:inline">{fsButton}</span>
-        <button type="button" onClick={() => setCamMenu((v) => !v)} aria-expanded={camMenu} className="min-h-[44px] min-w-[44px] px-2 rounded-lg border border-line text-gray-100 text-sm font-bold">⋯ Menu</button>
+        <span className="hidden sm:inline text-[12px] font-bold text-gray-200">VAR</span>
+        <button type="button" onClick={() => setSettingsOpen(true)} aria-expanded={settingsOpen} className="min-h-[44px] min-w-[44px] px-2 rounded-lg border border-line text-gray-100 text-sm font-bold">⚙ Ajustes</button>
         <button type="button" onClick={handleClose} aria-label="Fechar placar" className="min-h-[44px] min-w-[44px] rounded-lg border border-line text-gray-200 text-lg">✕</button>
-        {camMenu && (
-          <CameraMenu
-            r={replay} cam={cam} guides={guides} onGuides={setGuides} onFullscreen={goFullscreen}
-            onPanel={() => setPanelManual(true)} pref={layoutPref} onPref={setLayoutPref} onDiagnostics={() => setDiagOpen(true)} onClose={() => setCamMenu(false)}
-            extra={<button type="button" onClick={() => { if (handleClose()) router.push(myMatchesHref); }} className="min-h-[44px] rounded-lg border border-line text-left px-3">⌂ Minhas partidas</button>}
-          />
-        )}
       </header>
-      <p className="lbl-cam-portrait-hint text-center text-[12px] text-amber-200">Gire o aparelho para uma visão mais ampla (opcional). {ROTATE_HINT}</p>
+      <p className="lbl-cam-portrait-hint text-center text-[13px] text-amber-200">Gire o celular para usar o VAR em paisagem.</p>
 
       {state && (
         <>
@@ -1824,29 +1831,25 @@ export default function ScoreModal({
           )}
           {state && !state.matchFinished && revealScoring && recNow && (
             <>
-              <button type="button" onClick={() => void replay.pause()} className={`${btn} bg-[#F59E0B] text-black`}>❚❚ Pausar</button>
-              <button type="button" onClick={() => void replay.stopRecording()} className={`${btn} border border-[#EF4444]/70 text-red-200`}>■ Parar</button>
+              <button type="button" onClick={() => void replay.pause()} className={`${btn} bg-[#F59E0B] text-black px-4`}>❚❚ Pausar</button>
+              <button type="button" onClick={() => void replay.stopRecording()} className={`${btn} border border-line text-gray-300`}>■ Parar</button>
             </>
           )}
           {state && !state.matchFinished && revealScoring && pausedNow && (
             <>
               <button type="button" onClick={() => void replay.resume()} className={`${btn} border border-[#EF4444]/70 text-red-100`}>● Retomar</button>
-              <button type="button" onClick={async () => { const c = await replay.reviewSegment(); if (c) setReplayClip(c); }} className={`${btn} border border-line text-gray-100`}>▶ Rever trecho</button>
+              <button type="button" onClick={async () => { const c = await replay.reviewSegment(); if (c) setReplayClip(c); }} className={`${btn} bg-brand-yellow text-black`}>▶ Rever</button>
             </>
           )}
-          {state && !state.matchFinished && revealScoring && (
+          {/* Reduel: while paused, or during a battle that isn't being recorded */}
+          {state && !state.matchFinished && revealScoring && !recNow && (
             <button type="button" onClick={askReduel} disabled={starting || !!reduelUi} className={`${btn} border border-[#38BDF8]/70 text-[#38BDF8]`}>↺ Reduel</button>
           )}
           {replay.status === "saved" && replay.lastClipId && !replayClip && (
-            <button type="button" onClick={() => { const c = replay.clips.find((x) => x.id === replay.lastClipId); if (c) setReplayClip(c); }} className={`${btn} border border-line text-gray-100`}>▶ Rever último lance</button>
+            <button type="button" onClick={() => { const c = replay.clips.find((x) => x.id === replay.lastClipId); if (c) setReplayClip(c); }} className={`${btn} bg-brand-yellow text-black`}>▶ Rever lance</button>
           )}
-          {replay.stream && !replayBusy && state && !state.matchFinished && (
-            <button type="button" onClick={() => setSetupOpen(true)} className={`${btn} border border-line text-gray-200`}>🎯 Ajustar câmera</button>
-          )}
-          {!replay.stream && replay.status !== "starting" && (
-            <button type="button" onClick={() => void replay.enableCamera()} className={`${btn} border border-line text-gray-200`}>📷 Ativar câmera</button>
-          )}
-          <button type="button" onClick={() => setRecsOpen(true)} className={`${btn} border border-line text-gray-200`}>🎞 Gravações{replay.clips.length ? ` (${replay.clips.length})` : ""}</button>
+          {!recNow && !pausedNow && <TorchButton cam={cam} />}
+          {!recNow && <button type="button" onClick={() => setRecsOpen(true)} className={`${btn} border border-line text-gray-200`}>🎞 Vídeos{replay.clips.length ? ` (${replay.clips.length})` : ""}</button>}
         </div>
       </nav>
 
@@ -1895,7 +1898,18 @@ export default function ScoreModal({
             {footer}
           </div>
           )}
-          {diagOpen && <ScreenDiagnostics screen={scr} layout={cameraMode ? "câmera (paisagem)" : forceStandard ? "padrão (restaurado)" : "padrão"} pref={layoutPref} onClose={() => setDiagOpen(false)} onRestore={restoreStandardView} />}
+          {settingsOpen && (
+            <VarSettings
+              r={replay} cam={cam} onClose={() => setSettingsOpen(false)} onSetup={() => setSetupOpen(true)} onDiagnostics={() => setDiagOpen(true)}
+              onVideos={() => { if (cameraMode) setRecsOpen(true); else setRecsOpen(true); }}
+              pref={layoutPref} onPref={setLayoutPref} fullscreen={{ on: scr.isFullscreen, toggle: () => (scr.isFullscreen ? void scr.exitFullscreen() : goFullscreen()) }}
+              guides={cameraMode ? guides : undefined} onGuides={cameraMode ? setGuides : undefined}
+              preview={!cameraMode ? stdPreview : undefined} onPreview={!cameraMode ? setStdPreview : undefined}
+              onPanel={cameraMode ? () => setPanelManual(true) : undefined}
+              extra={<button type="button" onClick={() => { if (handleClose()) router.push(myMatchesHref); }} className="min-h-[44px] rounded-lg border border-line text-left px-3 text-sm text-gray-100">⌂ Minhas partidas</button>}
+            />
+          )}
+          {diagOpen && <ScreenDiagnostics varText={varDiagText(cam.settings, replay.clips[0] ?? null)} screen={scr} layout={cameraMode ? "câmera (paisagem)" : forceStandard ? "padrão (restaurado)" : "padrão"} pref={layoutPref} onClose={() => setDiagOpen(false)} onRestore={restoreStandardView} />}
           {setupOpen && !replayBusy && (
             <CameraSetup r={replay} cam={cam} ownerId={authSession?.user?.id ?? null} onClose={() => setSetupOpen(false)} />
           )}
@@ -1950,9 +1964,28 @@ class CameraModeBoundary extends Component<{ children: ReactNode; onStandard: ()
       <div role="alert" className="m-auto max-w-sm p-4 text-center grid gap-3">
         <p className="text-lg font-bold text-white">Não foi possível abrir o modo câmera</p>
         <p className="text-sm text-gray-300">A partida, os pontos e as gravações deste aparelho continuam preservados.</p>
-        <button type="button" onClick={() => { this.setState({ failed: false }); this.props.onStandard(); }} className="min-h-[48px] rounded-lg bg-brand-yellow text-black font-black">Usar placar padrão</button>
+        <button type="button" onClick={() => { this.setState({ failed: false }); this.props.onStandard(); }} className="min-h-[48px] rounded-lg bg-brand-yellow text-black font-black">Voltar ao placar padrão</button>
         <button type="button" onClick={this.props.onExitFs} className="min-h-[44px] rounded-lg border border-line text-gray-200 font-bold">Sair da tela cheia</button>
       </div>
     );
   }
+}
+
+/** VAR part of the diagnostics: camera now, and the last clip (camera at start/end, saved file, MIME). */
+function varDiagText(st: { width?: number; height?: number } | null, c: ClipMeta | null): string {
+  const wh = (w?: number | null, h?: number | null) => (w && h ? `${w}×${h} (${shapeOf(w, h)})` : "—");
+  const lines = ["VAR — vídeo", `Câmera agora (getSettings): ${wh(st?.width, st?.height)}`];
+  if (!c) return [...lines, "Nenhum vídeo nesta partida."].join("\n");
+  const k = c.capture;
+  const v = orientationVerdict(k);
+  return [
+    ...lines,
+    `Último vídeo: Set ${c.setNumber} · Batalha ${c.battle} · Tentativa ${c.attempt ?? 1}`,
+    `  câmera no início: ${wh(k?.width, k?.height)} · tela: ${k?.orientation ?? "—"}`,
+    `  prévia (loadedmetadata): ${wh(k?.previewWidth, k?.previewHeight)}`,
+    `  câmera no fim: ${wh(k?.endWidth, k?.endHeight)} · tela: ${k?.orientationEnd ?? "—"}`,
+    `  arquivo salvo (videoWidth×videoHeight): ${k?.fileWidth ? wh(k.fileWidth, k.fileHeight) : "abra o vídeo para medir"}`,
+    `  formato: ${c.mimeType}`,
+    `  conclusão: ${v.note || "sem dados suficientes"}`,
+  ].join("\n");
 }

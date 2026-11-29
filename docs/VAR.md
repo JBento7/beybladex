@@ -1,0 +1,119 @@
+# VAR — gravação e revisão de lances no placar
+
+"VAR" é o nome da gravação local e do replay do placar. Ficou mais simples, com orientação diagnosticada e replay em tela cheia com todos os controles.
+
+- **Quem usa:** qualquer conta que pode operar o placar.
+- **Opcional e só local:** os vídeos ficam no IndexedDB do aparelho, nunca na rede.
+- **Funciona nos dois modos:** com telão e sem telão.
+- **Arbitragem intacta:** os fluxos de pontuação, pausa, Reduel e descarte não mudaram.
+
+## 1. Tela principal (simplificada)
+
+- **Placar padrão** (barra "VAR"): "📷 Modo câmera", "🎞 Vídeos", "⚙ Ajustes" e "🔦 Lanterna ligada/desligada" (só se a câmera tiver lanterna).
+- **Mensagens curtas:**
+  - "Câmera pronta";
+  - "Gravando 00:12";
+  - "Gravação pausada";
+  - "Vídeo salvo";
+  - "Sem espaço para gravar".
+  - O texto completo de um erro aparece em "Ver detalhes".
+- **Ações só quando se aplicam:**
+  - **Gravando:** Pausar e Parar (secundário).
+  - **Pausado:** Retomar, Rever e Reduel.
+  - **Depois de salvar:** "Rever lance".
+- **Ajustes (um painel para os dois layouts):**
+  - Ativar VAR sem modo câmera e desativar câmera;
+  - câmera e qualidade;
+  - enquadramento, com identificação assistida da arena, zoom e foco;
+  - lanterna automática;
+  - prévia (placar padrão) ou guia de enquadramento (modo câmera);
+  - tela cheia e layout;
+  - painel da partida;
+  - vídeos e armazenamento;
+  - diagnóstico de tela e vídeo;
+  - minhas partidas.
+- **Nomes antigos → novos:**
+  - "Ativar câmera para replay" → "Ativar VAR";
+  - "Gravações desta partida" → "Vídeos do VAR";
+  - "Rever último lance" → "Rever lance".
+
+## 2. Modo câmera
+
+- **"📷 Modo câmera"** (no toque):
+  - pede tela cheia e o bloqueio em paisagem pelo controlador único (`lib/client/fullscreen`);
+  - abre o layout VAR e liga a câmera, se estiver desligada;
+  - **não** inicia batalha nem gravação.
+  - Se a tela cheia ou o bloqueio forem recusados, o layout continua funcionando.
+- **Em retrato:** aparece "Gire o celular para usar o VAR em paisagem." Não há `transform: rotate`.
+- **Cabeçalho compacto:** "Arena 2 · Set 1", indicador de servidor, "VAR", "⚙ Ajustes" e ✕.
+- **Barra por estado:**
+  - **antes da batalha:** Iniciar batalha, Lanterna e Vídeos;
+  - **gravando:** Pausar e Parar;
+  - **pausado:** Retomar, Rever e Reduel;
+  - **depois de salvar:** Rever lance e Vídeos;
+  - **batalha sem gravação:** Reduel.
+- **Mesma câmera e gravador:** são os mesmos do placar padrão, e alternar layout, menu, replay ou tela cheia não os reinicia. O travamento ao girar foi corrigido antes (portal estável, dono único, tela cheia central). No e2e de estresse, a câmera continua sendo aberta uma única vez e não há erros.
+- **Falha do layout:** aparece "Voltar ao placar padrão".
+
+## 3. Vídeo vertical: causa e correção
+
+**Causa encontrada:**
+
+1. **Captura em retrato:** a câmera era pedida só com "1280×720 de preferência". No celular, o navegador entrega os quadros na orientação em que a **página** está. O app instalado ficava travado em retrato pelo manifest (`orientation: "portrait"`, corrigido no commit `feec3c0`), então a captura saía 720×1280, ou seja, vertical, mesmo com o celular deitado. Um trecho iniciado com a página em pé também sai vertical.
+2. **Tela cheia sem controles:** a tela cheia do replay era pedida só na área do vídeo, e os controles ficavam de fora.
+
+**Correção, sem rotação fixa e sem supor nada:**
+
+- **Proporção horizontal:** a captura pede `aspectRatio` horizontal **como preferência**. O aparelho ainda pode entregar quadros em pé.
+- **Conferência antes de gravar:** se a câmera estiver entregando quadros em pé (`getSettings()` com altura > largura), aparece "A câmera está na vertical":
+  - "Gravar na vertical mesmo" grava o original, como alternativa explícita;
+  - "Iniciar sem gravação";
+  - "Fechar", para deitar o celular e tocar de novo.
+  - Nada é reconfigurado no meio de um trecho. A imagem ao vivo também mostra "⚠ Câmera na vertical: deite o celular".
+- **Normalização local** (girar via canvas): **não foi ativada**. Exigiria regravar quadro a quadro, com custo de CPU e bateria e risco de rotação dupla quando o navegador já aplica os metadados. Só deve ser considerada depois de medir num celular real.
+- **Metadados de cada trecho** (`ClipMeta.capture`):
+  - câmera no início e no fim (`getSettings`);
+  - tamanho da prévia (`loadedmetadata`);
+  - orientação da tela no início e no fim;
+  - MIME;
+  - tamanho do arquivo salvo (`videoWidth × videoHeight`, medido ao abrir).
+- **Diagnóstico** ("Ajustes → Diagnóstico"): mostra esses dados e uma conclusão (`orientationVerdict`), que separa câmera vertical, rotação no meio do trecho e metadados de rotação aplicados pelo reprodutor.
+- **Reprodução:** o arquivo é mostrado como está (`object-fit: contain`, fundo preto, quadro inteiro). Um vídeo vertical aparece com "· vídeo vertical" no cabeçalho do replay. Vídeos antigos não são girados nem alterados.
+
+## 4. Replay ("VAR · REPLAY")
+
+- **Cabeçalho:** "VAR · REPLAY", "Set 1 · Batalha 2 · Tentativa 1", "⛶ Tela cheia"/"⤡ Sair da tela cheia" e "● Voltar ao vivo".
+- **Rodapé:**
+  - barra de progresso com tempo atual e duração;
+  - −1 s, −0,2 s, ▶/❚❚, +0,2 s, +1 s;
+  - velocidade 0,25× (câmera lenta), 0,5×, 0,75×, 1× (normal), 1,5× ou 2× (acelerado);
+  - "✓ Tudo certo — descartar vídeo" e "Manter".
+- **Tela cheia:** amplia o **player inteiro** (vídeo e controles), dentro do mesmo portal do placar, e pede a tela cheia do navegador pelo controlador único. O `<video>` não é remontado: tempo, velocidade e reprodução se mantêm. Ao sair, só a tela cheia que o próprio replay pediu é liberada.
+- **Busca:** fica desativada até o arquivo estar pronto. Duração ausente ou inválida (WebM) é descoberta ao abrir.
+- **Passos:** são aproximados, não quadro a quadro, e a câmera lenta repete os quadros gravados.
+- **"Voltar ao vivo":** fecha o replay e volta à imagem ao vivo, sem reabrir a câmera, sem iniciar batalha e sem mexer em pontos.
+
+## 5. Validação feita
+
+- **E2E no Chromium, com uma câmera simulada horizontal (640×360) e outra vertical (360×640):**
+  - tela inicial com só Modo câmera, Vídeos e Ajustes;
+  - Modo câmera com tela cheia;
+  - cabeçalho "Arena 2 · Set 1";
+  - ações por estado;
+  - aviso de câmera vertical antes de gravar;
+  - gravação, ponto e "Rever lance";
+  - velocidade 0,5× sem voltar ao início;
+  - tela cheia do player cobrindo a tela com a barra visível, o mesmo `<video>`, a mesma velocidade e o mesmo tempo;
+  - barra arrastada;
+  - "Voltar ao vivo" com `getUserMedia` chamado uma vez e pontos intactos;
+  - replay sem internet;
+  - diagnóstico (horizontal: "Arquivo horizontal"; vertical: "A câmera entregou imagem vertical");
+  - nenhum envio de vídeo e nenhum erro de JavaScript.
+- **Estresse de rotação** (tablet cruzando `lg` e juiz em quiosque): o placar continuou visível, com a gravação, sem erros.
+- **Ainda não testado no celular real** do usuário. Em especial: o que `getSettings()` informa ao gravar com o celular deitado no navegador e no app instalado, e se o reprodutor aplica metadados de rotação.
+
+## 6. Limitações dos navegadores
+
+- **iPhone:** não há bloqueio de orientação nem tela cheia de elemento. A paisagem depende da rotação automática do aparelho. O replay "ampliado" funciona dentro da página.
+- **Android Chrome:** a orientação dos quadros da câmera segue a da página, então um trecho iniciado com a página em pé sai vertical. O bloqueio em paisagem só funciona em tela cheia ou no app instalado.
+- **Formato:** o Chrome grava MP4/H.264 ou WebM (o WebM às vezes não traz a duração); o Safari, MP4.

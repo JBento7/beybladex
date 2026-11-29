@@ -17,6 +17,7 @@ import {
   type Box, type CamCaps, type LightState, type LightVerdict, type TorchAuto,
 } from "@/lib/cameraFraming";
 import { lumaStats } from "@/lib/arenaVision";
+import type { CaptureMeta } from "@/lib/replayCore";
 import { loadCamConfig, saveCamConfig, type CamConfig } from "./replayStore";
 
 export type Framing = {
@@ -32,7 +33,7 @@ export type Framing = {
 };
 export type FramingStatus = "none" | "confirmed" | "needs_check";
 export type TorchMode = "off" | "on" | "auto";
-export type CaptureInfo = { width: number | null; height: number | null; frameRate: number | null; zoom: number | null; torch: boolean | null; configId: string | null };
+export type CaptureInfo = CaptureMeta;
 
 type Settings = MediaTrackSettings & { zoom?: number; torch?: boolean; focusMode?: string; focusDistance?: number; exposureCompensation?: number };
 
@@ -239,10 +240,13 @@ export function useCameraControls({ stream, ownerId, recording }: { stream: Medi
         }
       }
     };
+    let t: ReturnType<typeof setTimeout> | null = null;
+    const reread = () => { if (t) clearTimeout(t); t = setTimeout(() => { t = null; readSettings(); }, 400); };
     window.addEventListener("resize", on);
     window.addEventListener("orientationchange", on);
-    return () => { window.removeEventListener("resize", on); window.removeEventListener("orientationchange", on); };
-  }, [needsCheck]);
+    window.addEventListener("resize", reread);
+    return () => { if (t) clearTimeout(t); window.removeEventListener("resize", on); window.removeEventListener("orientationchange", on); window.removeEventListener("resize", reread); };
+  }, [needsCheck, readSettings]);
 
   // Between battles: light readings (setup or auto torch) and "device moved?"
   // checks on the arena area. Small frames, 2 per second at most; nothing runs
@@ -288,6 +292,9 @@ export function useCameraControls({ stream, ownerId, recording }: { stream: Medi
       zoom: typeof s?.zoom === "number" ? s.zoom : null,
       torch: typeof s?.torch === "boolean" ? s.torch : null,
       configId: status === "confirmed" ? framingRef.current?.configId ?? null : null,
+      orientation: typeof screen !== "undefined" ? screen.orientation?.type ?? null : null,
+      previewWidth: videoRef.current?.videoWidth || null,
+      previewHeight: videoRef.current?.videoHeight || null,
     };
   }, [readSettings, status]);
 

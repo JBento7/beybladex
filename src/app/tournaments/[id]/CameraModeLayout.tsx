@@ -129,10 +129,10 @@ export function CameraLive({ r, cam, guides, hidden, onEnable, children }: {
           <span aria-hidden="true" className="text-4xl">📷</span>
           {r.status === "starting" ? <p className="text-sm text-amber-200" role="status">Abrindo câmera… (o navegador pode pedir permissão)</p> : (
             <>
-              <p className="text-base font-bold text-white">Câmera desativada</p>
+              <p className="text-base font-bold text-white">VAR desligado</p>
               {r.status === "error" && r.message && <p role="alert" className="text-xs text-red-200 max-w-sm">{r.message}</p>}
-              <p className="text-xs text-gray-300 max-w-sm">Opcional. A gravação de cada batalha fica somente neste aparelho, para replay. O placar funciona sem câmera.</p>
-              <button type="button" onClick={onEnable} className="min-h-[44px] px-4 rounded-lg bg-brand-yellow text-black font-black">Ativar câmera</button>
+              <p className="text-xs text-gray-300 max-w-sm">Opcional · vídeos só neste aparelho.</p>
+              <button type="button" onClick={onEnable} className="min-h-[44px] px-4 rounded-lg bg-brand-yellow text-black font-black">Ativar VAR</button>
             </>
           )}
         </div>
@@ -143,6 +143,7 @@ export function CameraLive({ r, cam, guides, hidden, onEnable, children }: {
           <span className="absolute top-2 left-2 rounded-md bg-black/60 px-2 py-0.5 text-[12px] font-bold text-white" title="Imagem local da câmera — não é transmissão">● AO VIVO <span className="sr-only">(imagem local, não é transmissão)</span></span>
           {rec && <span role="status" className="absolute top-2 right-2 rounded-md bg-[#EF4444] px-2 py-0.5 text-[12px] font-black text-white tabular-nums">● REC {formatDuration(r.elapsed)}</span>}
           {paused && <span role="status" className="absolute top-2 right-2 rounded-md bg-[#F59E0B] px-2 py-0.5 text-[12px] font-black text-black">❚❚ GRAVAÇÃO PAUSADA</span>}
+          {(cam.settings?.height ?? 0) > (cam.settings?.width ?? 0) && <span role="status" className="absolute bottom-2 left-2 rounded-md bg-black/70 px-2 py-0.5 text-[12px] font-bold text-amber-200">⚠ Câmera na vertical: deite o celular</span>}
           {guideBox && (
             <div aria-hidden="true" className="absolute border-2 pointer-events-none" style={{ ...guideBox, borderColor: guideOk ? "#22C55E" : "#F59E0B", borderStyle: guideOk ? "solid" : "dashed" }}>
               <span className="absolute -top-5 left-0 text-[11px] font-bold px-1 rounded" style={{ background: guideOk ? "#22C55E" : "#F59E0B", color: "#000" }}>{guideOk ? "Enquadramento confirmado" : "Confira o enquadramento"}</span>
@@ -155,45 +156,64 @@ export function CameraLive({ r, cam, guides, hidden, onEnable, children }: {
   );
 }
 
-/** Less-used options: camera, quality, light, storage, full screen. */
-export function CameraMenu({ r, cam, guides, onGuides, onFullscreen, onPanel, pref, onPref, onDiagnostics, onClose, extra }: {
-  r: ReplayRecorder; cam: CameraControls; guides: boolean; onGuides: (v: boolean) => void; onFullscreen: () => void; onPanel: () => void;
-  pref: LayoutPref; onPref: (p: LayoutPref) => void; onDiagnostics: () => void; onClose: () => void; extra?: ReactNode;
+/**
+ * VAR "Ajustes" — everything technical, out of the main screen: camera,
+ * quality, framing (assisted arena identification, zoom, focus), automatic
+ * torch, preview/guide, layout, full screen, storage and diagnostics.
+ * Rendered inside the scoreboard portal (inside the full-screen tree).
+ */
+export function VarSettings({ r, cam, onClose, onSetup, onDiagnostics, onVideos, pref, onPref, fullscreen, guides, onGuides, preview, onPreview, onPanel, extra }: {
+  r: ReplayRecorder; cam: CameraControls; onClose: () => void; onSetup: () => void; onDiagnostics: () => void; onVideos: () => void;
+  pref: LayoutPref; onPref: (p: LayoutPref) => void; fullscreen: { on: boolean; toggle: () => void };
+  guides?: boolean; onGuides?: (v: boolean) => void; preview?: boolean; onPreview?: (v: boolean) => void; onPanel?: () => void; extra?: ReactNode;
 }) {
   const busy = r.status === "recording" || r.status === "paused" || r.status === "finalizing";
+  const row = "min-h-[44px] rounded-lg border border-line text-left px-3 text-sm text-gray-100 disabled:opacity-40";
   return (
-    <div role="dialog" aria-label="Menu do modo câmera" className="absolute right-2 top-12 z-40 w-[min(320px,calc(100vw-16px))] max-h-[80dvh] overflow-y-auto rounded-xl border border-line bg-[#151B23] p-3 grid gap-2 text-sm shadow-xl">
-      <div className="flex items-center justify-between"><b className="text-white">Menu</b><button type="button" onClick={onClose} className="min-h-[44px] min-w-[44px] text-gray-300" aria-label="Fechar menu">✕</button></div>
-      <button type="button" onClick={() => { onPanel(); onClose(); }} className="min-h-[44px] rounded-lg border border-line text-left px-3">Painel da partida (lados, ordem, Beyblades)</button>
-      <button type="button" onClick={() => { onFullscreen(); onClose(); }} className="min-h-[44px] rounded-lg border border-line text-left px-3">⛶ Tela cheia (e paisagem, se o aparelho permitir)</button>
-      <label className="min-h-[44px] flex items-center gap-2 px-1"><input type="checkbox" checked={guides} onChange={(e) => onGuides(e.target.checked)} className="w-5 h-5" /> Mostrar guia de enquadramento</label>
-      {r.stream && r.devices.length > 1 && (
-        <label className="grid gap-1 text-xs text-gray-300">Câmera
-          <select value={r.deviceId} disabled={busy} onChange={(e) => r.selectDevice(e.target.value)} className="min-h-[44px] rounded-lg bg-field border border-line px-2 text-sm">{r.devices.map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}</select>
-        </label>
+    <div role="dialog" aria-label="Ajustes do VAR" className="fixed right-2 top-2 bottom-2 z-[70] w-[min(360px,calc(100vw-16px))] overflow-y-auto overscroll-contain rounded-xl border border-line bg-[#151B23] p-3 grid gap-2 content-start text-sm shadow-xl">
+      <div className="flex items-center justify-between"><b className="text-white">⚙ Ajustes do VAR</b><button type="button" onClick={onClose} className="min-h-[44px] min-w-[44px] text-gray-300" aria-label="Fechar ajustes">✕</button></div>
+      {busy && <p className="text-xs text-amber-200">Durante a batalha a câmera não muda (o site não mexe em zoom, enquadramento nem qualidade).</p>}
+
+      <b className="text-xs text-gray-400 mt-1">Câmera</b>
+      {!r.stream ? (
+        <button type="button" onClick={() => { void r.enableCamera(); onClose(); }} disabled={r.status === "starting"} className={row}>📷 Ativar VAR (sem modo câmera)</button>
+      ) : (
+        <>
+          {r.devices.length > 1 && (
+            <label className="grid gap-1 text-xs text-gray-300">Câmera
+              <select value={r.deviceId} disabled={busy} onChange={(e) => r.selectDevice(e.target.value)} className="min-h-[44px] rounded-lg bg-field border border-line px-2 text-sm">{r.devices.map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}</select>
+            </label>
+          )}
+          <label className="grid gap-1 text-xs text-gray-300">Qualidade
+            <select value={r.quality} disabled={busy} onChange={(e) => r.setQuality(e.target.value as QualityKey)} className="min-h-[44px] rounded-lg bg-field border border-line px-2 text-sm">{(Object.keys(QUALITY) as QualityKey[]).map((k) => <option key={k} value={k}>{QUALITY[k].label}</option>)}</select>
+          </label>
+          <button type="button" disabled={busy} onClick={() => { onSetup(); onClose(); }} className={row}>🎯 Enquadramento, identificação da arena, zoom e foco</button>
+          {onPreview && <label className="min-h-[44px] flex items-center gap-2 px-1"><input type="checkbox" checked={!!preview} onChange={(e) => onPreview(e.target.checked)} className="w-5 h-5" /> Mostrar prévia da câmera</label>}
+          {onGuides && <label className="min-h-[44px] flex items-center gap-2 px-1"><input type="checkbox" checked={!!guides} onChange={(e) => onGuides(e.target.checked)} className="w-5 h-5" /> Mostrar guia de enquadramento</label>}
+          <div className="text-xs text-gray-300">
+            Iluminação: {cam.light.mean == null ? "medida em “Enquadramento”" : LIGHT_MESSAGE[cam.light.verdict]}
+            {cam.caps?.torch && (
+              <div className="mt-1 grid grid-cols-3 gap-1" role="radiogroup" aria-label="Lanterna">
+                {(["off", "on", "auto"] as const).map((m) => (
+                  <button key={m} type="button" role="radio" aria-checked={cam.torchMode === m} onClick={() => cam.setTorchMode(m)} className={`min-h-[44px] rounded-lg border font-bold ${cam.torchMode === m ? "border-brand-yellow text-brand-yellow" : "border-line text-gray-200"}`}>{m === "off" ? "Desligada" : m === "on" ? "Ligada" : "Automática"}</button>
+                ))}
+              </div>
+            )}
+          </div>
+          <button type="button" disabled={busy} onClick={() => { void r.disableCamera(); onClose(); }} className={row}>Desativar câmera</button>
+        </>
       )}
-      {r.stream && (
-        <label className="grid gap-1 text-xs text-gray-300">Qualidade
-          <select value={r.quality} disabled={busy} onChange={(e) => r.setQuality(e.target.value as QualityKey)} className="min-h-[44px] rounded-lg bg-field border border-line px-2 text-sm">{(Object.keys(QUALITY) as QualityKey[]).map((k) => <option key={k} value={k}>{QUALITY[k].label}</option>)}</select>
-        </label>
-      )}
-      {r.stream && (
-        <div className="text-xs text-gray-300">
-          Iluminação: {cam.light.mean == null ? "abra “Ajustar câmera” para medir" : LIGHT_MESSAGE[cam.light.verdict]}
-          {cam.caps?.torch ? (
-            <div className="mt-1 grid grid-cols-3 gap-1" role="radiogroup" aria-label="Lanterna">
-              {(["off", "on", "auto"] as const).map((m) => (
-                <button key={m} type="button" role="radio" aria-checked={cam.torchMode === m} onClick={() => cam.setTorchMode(m)} className={`min-h-[44px] rounded-lg border font-bold ${cam.torchMode === m ? "border-brand-yellow text-brand-yellow" : "border-line text-gray-200"}`}>{m === "off" ? "Desligada" : m === "on" ? "Ligada" : "Automática"}</button>
-              ))}
-            </div>
-          ) : <p className="mt-1">Lanterna não disponível neste aparelho: melhore a iluminação do local.</p>}
-        </div>
-      )}
-      <p className="text-xs text-gray-400">Armazenamento: {r.storage?.usage != null ? `${formatBytes(r.storage.usage)} usados${r.storage.quota ? ` de ${formatBytes(r.storage.quota)}` : ""}` : "estimativa indisponível"} · vídeos só neste aparelho.</p>
-      {extra}
-      {r.stream && <button type="button" disabled={busy} onClick={() => { void r.disableCamera(); onClose(); }} className="min-h-[44px] rounded-lg border border-line text-left px-3 disabled:opacity-40">Desativar câmera</button>}
+
+      <b className="text-xs text-gray-400 mt-1">Tela</b>
+      <button type="button" onClick={() => { fullscreen.toggle(); onClose(); }} className={row}>{fullscreen.on ? "⤡ Sair da tela cheia" : "⛶ Tela cheia"}</button>
+      {onPanel && <button type="button" onClick={() => { onPanel(); onClose(); }} className={row}>Painel da partida (lados, ordem, Beyblades)</button>}
       <LayoutChoice pref={pref} onPref={(p) => { onPref(p); onClose(); }} />
-      <button type="button" onClick={() => { onDiagnostics(); onClose(); }} className="min-h-[44px] rounded-lg border border-line text-left px-3">🛈 Diagnóstico de tela</button>
+
+      <b className="text-xs text-gray-400 mt-1">Vídeos e armazenamento</b>
+      <button type="button" onClick={() => { onVideos(); onClose(); }} className={row}>🎞 Vídeos do VAR (rever, manter, descartar, limpar antigos)</button>
+      <p className="text-xs text-gray-400">{r.storage?.usage != null ? `${formatBytes(r.storage.usage)} usados${r.storage.quota ? ` de ${formatBytes(r.storage.quota)}` : ""}` : "Espaço: estimativa indisponível"} · vídeos só neste aparelho.</p>
+      <button type="button" onClick={() => { onDiagnostics(); onClose(); }} className={row}>🛈 Diagnóstico (tela e vídeo)</button>
+      {extra}
     </div>
   );
 }
@@ -215,11 +235,11 @@ export function LayoutChoice({ pref, onPref }: { pref: LayoutPref; onPref: (p: L
 }
 
 /** "Diagnóstico de tela": technical facts to find which step failed; copyable, no personal data. */
-export function ScreenDiagnostics({ screen: sc, layout, pref, onClose, onRestore }: { screen: ScreenState; layout: string; pref: LayoutPref; onClose: () => void; onRestore?: () => void }) {
+export function ScreenDiagnostics({ screen: sc, layout, pref, onClose, onRestore, varText }: { screen: ScreenState; layout: string; pref: LayoutPref; onClose: () => void; onRestore?: () => void; varText?: string }) {
   const [copied, setCopied] = useState<string | null>(null);
   const entries = useSyncExternalStore(subscribeDiag, diagEntries, diagEntries);
   const summary = sc.info ? diagnosticsText(sc.info, { layout, pref, version: process.env.NEXT_PUBLIC_APP_VERSION ?? "local", lastError: sc.lastError, userAgent: typeof navigator !== "undefined" ? navigator.userAgent : "" }) : "Lendo…";
-  const text = `${summary}\n\nHistórico (${entries.length} eventos):\n${diagText()}`;
+  const text = `${summary}${varText ? `\n\n${varText}` : ""}\n\nHistórico (${entries.length} eventos):\n${diagText()}`;
   const copy = async () => {
     try { await navigator.clipboard.writeText(text); setCopied("Copiado."); }
     catch { setCopied("Não foi possível copiar automaticamente: selecione o texto e copie."); }
