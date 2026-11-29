@@ -137,9 +137,20 @@ button:disabled, [aria-disabled="true"] { cursor: not-allowed; }
   .lbl-cam-btns > button > span { line-height: 1.05; }
   .lbl-cam-btns > button > span:first-child { font-size: 20px !important; }
   .lbl-cam-btns > button > span:last-child { font-size: 13px !important; }
-  .lbl-cam-name { -webkit-line-clamp: 1 !important; }
+  /* one line with ellipsis (tap shows the full name) */
+  .lbl-cam-name { display: block !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lbl-cam-name[aria-expanded="true"] { white-space: normal; }
   .lbl-cam-pts { font-size: clamp(30px, 10vh, 44px) !important; }
   .lbl-cam-miss { grid-column: 1 / -1; margin-top: 0; }
+}
+/* Very short landscape (browser bars kept in landscape, e.g. ~300 px): the
+   last-action cell gives its room to the action bar, which scrolls sideways
+   instead of wrapping into a second row; touch targets stay 44 px. */
+@media (orientation: landscape) and (max-height: 380px) {
+  .lbl-cam { grid-template-areas: "head head head" "left center right" "actions actions undo"; gap: 4px; }
+  .lbl-cam-status { display: none; }
+  .lbl-cam-actions > div { flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start; }
+  .lbl-cam-actions button { flex-shrink: 0; }
 }
 /* Portrait, or too narrow for three usable columns: camera on top, players below. */
 @media (orientation: portrait), (max-width: 560px) {

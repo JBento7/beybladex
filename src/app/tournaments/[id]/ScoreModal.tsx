@@ -25,7 +25,7 @@ import { useReplayRecorder } from "@/lib/client/useReplayRecorder";
 import type { ClipMeta } from "@/lib/replayCore";
 import { CameraLive, PlayerColumn, ScreenDiagnostics, VarSettings } from "./CameraModeLayout";
 import { useScreen } from "@/lib/client/useScreen";
-import { LAYOUT_PREF_KEY, chooseLayout, parseLayoutPref, type LayoutPref } from "@/lib/screenLayout";
+import { LAYOUT_PREF_KEY, OLD_ICON_HINT, ROTATE_HINT, chooseLayout, parseLayoutPref, type LayoutPref } from "@/lib/screenLayout";
 import { CameraStartPrompt, FramingCheckPrompt, MatchEndRecordings, MatchRecordings, ReplayBar, ReplayPlayer, TorchButton } from "./ReplayUI";
 import dynamic from "next/dynamic";
 import { useCameraControls } from "@/lib/client/useCameraControls";
@@ -270,15 +270,18 @@ export default function ScoreModal({
   // layout for this session, whatever the orientation.
   const [forceStandard, setForceStandard] = useState(false);
   const cameraMode = !forceStandard && chooseLayout(layoutPref, scr.landscape) === "camera";
+  // The sensor says "lying down" but the browser still gives an upright area:
+  // system rotation off, browser rotation lock, or an old installed icon.
+  const uprightButLying = open && !scr.landscape && scr.physical === "deitado";
   useEffect(() => { if (open) diag("layout", cameraMode ? "câmera" : "padrão"); }, [open, cameraMode]);
   const setCameraMode = (v: boolean) => setLayoutPref(v ? "camera" : "padrao");
   const [diagOpen, setDiagOpen] = useState(false);
   // A newer deploy is live: offer a reload — only at a safe moment.
-  const [newVersion, setNewVersion] = useState(false);
+  const [newVersion, setNewVersion] = useState<string | false>(false);
   useEffect(() => {
     if (!open) return;
     const mine = process.env.NEXT_PUBLIC_APP_VERSION ?? "local";
-    const check = () => { if (document.visibilityState !== "visible") return; fetch("/api/app-version", { cache: "no-store" }).then((r) => r.json()).then((d: { version?: string }) => { if (d.version && mine !== "local" && d.version !== mine) setNewVersion(true); }).catch(() => undefined); };
+    const check = () => { if (document.visibilityState !== "visible") return; fetch("/api/app-version", { cache: "no-store" }).then((r) => r.json()).then((d: { version?: string }) => { if (d.version && mine !== "local" && d.version !== mine) setNewVersion(d.version); }).catch(() => undefined); };
     check();
     const t = setInterval(check, 5 * 60 * 1000);
     document.addEventListener("visibilitychange", check);
@@ -1075,6 +1078,7 @@ export default function ScoreModal({
    *  starts a battle or a recording. Works even if full screen/lock are refused. */
   const enterVar = () => {
     void scr.enterFullscreen();
+    setForceStandard(false); // an explicit "Modo câmera" always wins over a fixed standard view
     setCameraMode(true);
     if (!replay.stream && replay.status !== "starting") void replay.enableCamera();
   };
@@ -1088,7 +1092,7 @@ export default function ScoreModal({
   const safeToReload = !replayBusy && !pending;
   const updateBanner = newVersion ? (
     <div role="status" className="rounded-lg border border-[#38BDF8]/60 bg-[#38BDF8]/10 px-2 py-1 text-[12px] text-gray-100 flex flex-wrap items-center gap-2">
-      <span className="flex-1 min-w-0">Nova versão do site disponível.{safeToReload ? "" : " Recarregue depois da gravação/confirmação do ponto."}</span>
+      <span className="flex-1 min-w-0">Nova versão do site disponível ({String(newVersion).slice(0, 7)}; aberta: {(process.env.NEXT_PUBLIC_APP_VERSION ?? "local").slice(0, 7)}).{safeToReload ? "" : " Recarregue depois da gravação/confirmação do ponto."}</span>
       <button type="button" disabled={!safeToReload} onClick={() => window.location.reload()} className="min-h-[44px] px-3 rounded-lg border border-[#38BDF8]/70 font-bold disabled:opacity-40">Recarregar</button>
       <button type="button" onClick={() => setNewVersion(false)} className="min-h-[44px] px-2 text-gray-300">Depois</button>
     </div>
@@ -1228,6 +1232,15 @@ export default function ScoreModal({
             )}
 
             {!cameraMode && updateBanner && <div className="mb-2">{updateBanner}</div>}
+            {!cameraMode && forceStandard && (
+              <p role="status" className="mb-2 rounded-lg border border-line bg-[#151B23] px-2 py-1 text-[12px] text-gray-200 flex flex-wrap items-center gap-2">
+                <span className="flex-1">Layout padrão fixado nesta sessão (girar não muda a tela).</span>
+                <button type="button" onClick={() => setForceStandard(false)} className="min-h-[44px] px-3 rounded-lg border border-line font-bold">Voltar ao automático</button>
+              </p>
+            )}
+            {!cameraMode && uprightButLying && (
+              <p role="status" className="mb-2 rounded-lg border border-amber-500/50 bg-amber-500/10 px-2 py-1 text-[12px] text-amber-100">{ROTATE_HINT}{scr.info?.standalone ? ` ${OLD_ICON_HINT}` : ""}</p>
+            )}
             {!cameraMode && scr.message && (
               <p role="status" className="mb-2 rounded-lg border border-amber-500/50 bg-amber-500/10 px-2 py-1 text-[12px] text-amber-100">{scr.message} <button type="button" className="underline min-h-[44px] px-1" onClick={scr.dismissMessage}>ok</button></p>
             )}
@@ -1755,7 +1768,7 @@ export default function ScoreModal({
         <button type="button" onClick={() => setSettingsOpen(true)} aria-expanded={settingsOpen} className="min-h-[44px] min-w-[44px] px-2 rounded-lg border border-line text-gray-100 text-sm font-bold">⚙ Ajustes</button>
         <button type="button" onClick={handleClose} aria-label="Fechar placar" className="min-h-[44px] min-w-[44px] rounded-lg border border-line text-gray-200 text-lg">✕</button>
       </header>
-      <p className="lbl-cam-portrait-hint text-center text-[13px] text-amber-200">Gire o celular para usar o VAR em paisagem.</p>
+      <p className="lbl-cam-portrait-hint text-center text-[13px] text-amber-200">{uprightButLying ? `${ROTATE_HINT}${scr.info?.standalone ? ` ${OLD_ICON_HINT}` : ""}` : "Gire o celular para usar o VAR em paisagem."}</p>
 
       {state && (
         <>
@@ -1906,10 +1919,12 @@ export default function ScoreModal({
               guides={cameraMode ? guides : undefined} onGuides={cameraMode ? setGuides : undefined}
               preview={!cameraMode ? stdPreview : undefined} onPreview={!cameraMode ? setStdPreview : undefined}
               onPanel={cameraMode ? () => setPanelManual(true) : undefined}
+              onRestoreView={restoreStandardView}
+              onResetLayout={() => { setForceStandard(false); setLayoutPref("auto"); diag("layout", "preferência restaurada (automático)"); }}
               extra={<button type="button" onClick={() => { if (handleClose()) router.push(myMatchesHref); }} className="min-h-[44px] rounded-lg border border-line text-left px-3 text-sm text-gray-100">⌂ Minhas partidas</button>}
             />
           )}
-          {diagOpen && <ScreenDiagnostics varText={varDiagText(cam.settings, replay.clips[0] ?? null)} screen={scr} layout={cameraMode ? "câmera (paisagem)" : forceStandard ? "padrão (restaurado)" : "padrão"} pref={layoutPref} onClose={() => setDiagOpen(false)} onRestore={restoreStandardView} />}
+          {diagOpen && <ScreenDiagnostics varText={varDiagText(cam.settings, replay.clips[0] ?? null)} screen={scr} layout={cameraMode ? "câmera (paisagem)" : forceStandard ? "padrão (restaurado)" : "padrão"} pref={layoutPref} forced={forceStandard} physical={scr.physical} onClose={() => setDiagOpen(false)} onRestore={restoreStandardView} />}
           {setupOpen && !replayBusy && (
             <CameraSetup r={replay} cam={cam} ownerId={authSession?.user?.id ?? null} onClose={() => setSetupOpen(false)} />
           )}
@@ -1962,9 +1977,9 @@ class CameraModeBoundary extends Component<{ children: ReactNode; onStandard: ()
     if (!this.state.failed) return this.props.children;
     return (
       <div role="alert" className="m-auto max-w-sm p-4 text-center grid gap-3">
-        <p className="text-lg font-bold text-white">Não foi possível abrir o modo câmera</p>
+        <p className="text-lg font-bold text-white">Não foi possível ajustar a tela.</p>
         <p className="text-sm text-gray-300">A partida, os pontos e as gravações deste aparelho continuam preservados.</p>
-        <button type="button" onClick={() => { this.setState({ failed: false }); this.props.onStandard(); }} className="min-h-[48px] rounded-lg bg-brand-yellow text-black font-black">Voltar ao placar padrão</button>
+        <button type="button" onClick={() => { this.setState({ failed: false }); this.props.onStandard(); }} className="min-h-[48px] rounded-lg bg-brand-yellow text-black font-black">Usar placar padrão</button>
         <button type="button" onClick={this.props.onExitFs} className="min-h-[44px] rounded-lg border border-line text-gray-200 font-bold">Sair da tela cheia</button>
       </div>
     );

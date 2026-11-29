@@ -117,3 +117,47 @@
 - **iPhone:** não há bloqueio de orientação nem tela cheia de elemento. A paisagem depende da rotação automática do aparelho. O replay "ampliado" funciona dentro da página.
 - **Android Chrome:** a orientação dos quadros da câmera segue a da página, então um trecho iniciado com a página em pé sai vertical. O bloqueio em paisagem só funciona em tela cheia ou no app instalado.
 - **Formato:** o Chrome grava MP4/H.264 ou WebM (o WebM às vezes não traz a duração); o Safari, MP4.
+
+## 7. S25 funciona, S20 FE e A53 não (investigação)
+
+**Os aparelhos não estavam disponíveis para teste.** Nada aqui confirma o funcionamento neles. O que foi feito: análise do código, correções das causas plausíveis e um diagnóstico comparável para apontar a etapa que falha.
+
+**Causas plausíveis**, todas independentes do modelo:
+
+1. **Padrão fixado na sessão:** "Restaurar visualização padrão" e o botão do erro do modo câmera fixavam o layout padrão (`forceStandard`) até fechar a página. Depois disso, nem girar nem tocar em "Modo câmera" voltava para a paisagem.
+   - **Correção:** "Modo câmera" sempre desfaz esse bloqueio. Quando ele está ativo, aparece "Layout padrão fixado nesta sessão", com "Voltar ao automático". Em Ajustes ficam "Restaurar preferência de layout (automático)" e "Restaurar visualização".
+2. **App instalado com configuração antiga:** se o ícone foi instalado quando o manifest dizia `orientation: "portrait"` (antes do commit `feec3c0`), o Android mantém esse app em retrato até atualizá-lo por conta própria, e o site não consegue forçar isso. O S25 pode ter sido instalado depois da correção, ou estar sendo usado pelo navegador.
+   - **Correção:** quando o sensor de movimento indica celular deitado e a página continua em pé, aparece "Ative a rotação automática do celular e gire o aparelho.". No app instalado, também a dica de abrir pelo navegador ou reinstalar o ícone. O sensor só explica a situação, nunca decide o layout.
+3. **Rotação do navegador ou do sistema travada:** o Samsung Internet pode ter a rotação travada no próprio navegador, além da rotação automática do Android. Os sintomas e o aviso são os mesmos do item 2.
+4. **Dimensões atrasadas:** alguns navegadores atualizam `innerWidth`/`innerHeight` só depois do último evento de rotação.
+   - **Correção:** a área é lida de novo quando o tamanho estabiliza, e mais uma vez cerca de 0,9 s depois de `orientationchange`.
+5. **Paisagem muito baixa:** com as barras do navegador visíveis em paisagem, a altura cai para uns 300 px.
+   - **Correção:** com altura ≤ 380 px, a célula "Último:" sai, a barra de ações rola de lado em vez de quebrar a linha, o nome do jogador fica em uma linha com reticências (tocar mostra o nome completo) e todos os botões mantêm 44 px.
+
+**Sem dependência de modelo, tela cheia ou bloqueio:** o layout depende só da área real da página (`innerWidth > innerHeight`). Não depende de `screen.width`, do ângulo do aparelho, da tela cheia, do `lock("landscape")` nem do modelo.
+
+**Diagnóstico** ("Ajustes → Diagnóstico", com "Copiar diagnóstico"):
+
+- navegador e versão (Samsung Internet, Chrome, WebView…) e Android, quando o navegador informa (o Chrome oculta: "Android 10; K");
+- `innerWidth×innerHeight`, `documentElement`, `visualViewport` com a escala;
+- posição física pelo sensor;
+- `matchMedia(orientation)` e `screen.orientation` (tipo e ângulo);
+- tela cheia e elemento;
+- se `requestFullscreen` e `lock` existem;
+- se é app instalado;
+- layout escolhido, preferência salva e se o padrão está fixado;
+- versão;
+- último erro;
+- histórico de eventos.
+
+**Teste no Chromium com o user agent do Samsung Internet 23 e as dimensões do S20 FE e do A53** (412×915 → 915×412 e paisagem baixa com 300 ou 340 px):
+
+- preferência antiga "padrão" respeitada até o toque em "Modo câmera", que passa a valer;
+- layout câmera com a barra de ações visível e nenhum botão abaixo de 44 px;
+- "Restaurar visualização" seguido de "Modo câmera" volta à paisagem;
+- aviso de rotação com o sensor indicando deitado e a página em pé;
+- diagnóstico identificando o navegador;
+- sem erros de JavaScript;
+- regressão (fluxo do VAR e estresse de rotação) passando.
+
+**Para fechar o diagnóstico:** nos três aparelhos, abrir "Ajustes → Diagnóstico" deitado e copiar. Se aparecer "Janela … → vertical" com "Posição física: deitado", o navegador ou o sistema não girou a página (rotação automática, trava do navegador ou ícone antigo). Se a janela estiver horizontal e o layout escolhido for "padrão", veja a preferência salva e o "padrão fixado".

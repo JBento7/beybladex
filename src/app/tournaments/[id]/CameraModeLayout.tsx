@@ -54,7 +54,7 @@ export function PlayerColumn({
       <div className={`shrink-0 px-2.5 pt-2 pb-1.5 border-t-4 ${align === "right" ? "text-right" : ""}`} style={{ borderTopColor: color }}>
         <button
           type="button" onClick={() => setFull((v) => !v)} title={name} aria-expanded={full}
-          className={`lbl-cam-name w-full ${align === "right" ? "text-right" : "text-left"} font-extrabold text-white leading-tight ${full ? "" : "line-clamp-2"}`}
+          className={`lbl-cam-name w-full min-h-[44px] ${align === "right" ? "text-right" : "text-left"} font-extrabold text-white leading-tight ${full ? "" : "line-clamp-2"}`}
           style={{ fontSize: "clamp(15px, 2.2vw, 20px)" }}
         >
           <span aria-hidden="true" className="inline-block w-2.5 h-2.5 rounded-full align-middle mx-1" style={{ background: color }} />{name}
@@ -162,10 +162,11 @@ export function CameraLive({ r, cam, guides, hidden, onEnable, children }: {
  * torch, preview/guide, layout, full screen, storage and diagnostics.
  * Rendered inside the scoreboard portal (inside the full-screen tree).
  */
-export function VarSettings({ r, cam, onClose, onSetup, onDiagnostics, onVideos, pref, onPref, fullscreen, guides, onGuides, preview, onPreview, onPanel, extra }: {
+export function VarSettings({ r, cam, onClose, onSetup, onDiagnostics, onVideos, pref, onPref, fullscreen, guides, onGuides, preview, onPreview, onPanel, onRestoreView, onResetLayout, extra }: {
   r: ReplayRecorder; cam: CameraControls; onClose: () => void; onSetup: () => void; onDiagnostics: () => void; onVideos: () => void;
   pref: LayoutPref; onPref: (p: LayoutPref) => void; fullscreen: { on: boolean; toggle: () => void };
-  guides?: boolean; onGuides?: (v: boolean) => void; preview?: boolean; onPreview?: (v: boolean) => void; onPanel?: () => void; extra?: ReactNode;
+  guides?: boolean; onGuides?: (v: boolean) => void; preview?: boolean; onPreview?: (v: boolean) => void; onPanel?: () => void;
+  onRestoreView?: () => void; onResetLayout?: () => void; extra?: ReactNode;
 }) {
   const busy = r.status === "recording" || r.status === "paused" || r.status === "finalizing";
   const row = "min-h-[44px] rounded-lg border border-line text-left px-3 text-sm text-gray-100 disabled:opacity-40";
@@ -208,6 +209,8 @@ export function VarSettings({ r, cam, onClose, onSetup, onDiagnostics, onVideos,
       <button type="button" onClick={() => { fullscreen.toggle(); onClose(); }} className={row}>{fullscreen.on ? "⤡ Sair da tela cheia" : "⛶ Tela cheia"}</button>
       {onPanel && <button type="button" onClick={() => { onPanel(); onClose(); }} className={row}>Painel da partida (lados, ordem, Beyblades)</button>}
       <LayoutChoice pref={pref} onPref={(p) => { onPref(p); onClose(); }} />
+      {onResetLayout && <button type="button" onClick={() => { onResetLayout(); onClose(); }} className={row}>↺ Restaurar preferência de layout (automático)</button>}
+      {onRestoreView && <button type="button" onClick={() => { onRestoreView(); onClose(); }} className={row}>🧯 Restaurar visualização (fecha camadas, sai da tela cheia, mantém a partida)</button>}
 
       <b className="text-xs text-gray-400 mt-1">Vídeos e armazenamento</b>
       <button type="button" onClick={() => { onVideos(); onClose(); }} className={row}>🎞 Vídeos do VAR (rever, manter, descartar, limpar antigos)</button>
@@ -235,10 +238,10 @@ export function LayoutChoice({ pref, onPref }: { pref: LayoutPref; onPref: (p: L
 }
 
 /** "Diagnóstico de tela": technical facts to find which step failed; copyable, no personal data. */
-export function ScreenDiagnostics({ screen: sc, layout, pref, onClose, onRestore, varText }: { screen: ScreenState; layout: string; pref: LayoutPref; onClose: () => void; onRestore?: () => void; varText?: string }) {
+export function ScreenDiagnostics({ screen: sc, layout, pref, onClose, onRestore, varText, forced, physical }: { screen: ScreenState; layout: string; pref: LayoutPref; onClose: () => void; onRestore?: () => void; varText?: string; forced?: boolean; physical?: string | null }) {
   const [copied, setCopied] = useState<string | null>(null);
   const entries = useSyncExternalStore(subscribeDiag, diagEntries, diagEntries);
-  const summary = sc.info ? diagnosticsText(sc.info, { layout, pref, version: process.env.NEXT_PUBLIC_APP_VERSION ?? "local", lastError: sc.lastError, userAgent: typeof navigator !== "undefined" ? navigator.userAgent : "" }) : "Lendo…";
+  const summary = sc.info ? diagnosticsText(sc.info, { layout, pref, version: process.env.NEXT_PUBLIC_APP_VERSION ?? "local", lastError: sc.lastError, userAgent: typeof navigator !== "undefined" ? navigator.userAgent : "", forced, physical }) : "Lendo…";
   const text = `${summary}${varText ? `\n\n${varText}` : ""}\n\nHistórico (${entries.length} eventos):\n${diagText()}`;
   const copy = async () => {
     try { await navigator.clipboard.writeText(text); setCopied("Copiado."); }

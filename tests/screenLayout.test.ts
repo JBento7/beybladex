@@ -36,3 +36,16 @@ test("diagnostic history never keeps e-mails, tokens or query strings", async ()
   assert.match(s, /https:\/\/lbl\.app\/api\/x/);
   assert.ok(sanitizeDiag("x".repeat(500)).length <= 160);
 });
+
+test("browser from the user agent and physical position (explanation only)", async () => {
+  const { browserOf, physicalPosition } = await import("../src/lib/screenLayout.ts");
+  const sam = browserOf("Mozilla/5.0 (Linux; Android 13; SM-G781B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/23.0 Chrome/115.0.0.0 Mobile Safari/537.36");
+  assert.equal(sam.browser, "Samsung Internet"); assert.equal(sam.version, "23.0"); assert.equal(sam.android, "13");
+  const chr = browserOf("Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36");
+  assert.equal(chr.browser, "Chrome"); assert.match(chr.android ?? "", /oculto/);
+  assert.equal(browserOf("Mozilla/5.0 (Linux; Android 14; wv) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36").browser, "WebView (app)");
+  assert.equal(physicalPosition(5, 85), "deitado");
+  assert.equal(physicalPosition(80, 3), "em pé");
+  assert.equal(physicalPosition(2, 4), "plano");
+  assert.equal(physicalPosition(null, 10), null);
+});

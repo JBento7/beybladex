@@ -10,7 +10,7 @@
 // controller (lib/client/fullscreen) — never in response to size changes.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { LOCK_FAILED, isLandscapeArea, type ScreenInfo } from "@/lib/screenLayout";
+import { LOCK_FAILED, isLandscapeArea, physicalPosition, type ScreenInfo } from "@/lib/screenLayout";
 import { exitFullscreen as fsExit, fsElement, fsLastError, lockLandscape, requestFullscreen } from "./fullscreen";
 import { diag } from "./diagLog";
 
@@ -25,6 +25,9 @@ function read(): ScreenInfo {
   return {
     innerWidth: window.innerWidth,
     innerHeight: window.innerHeight,
+    docWidth: document.documentElement.clientWidth,
+    docHeight: document.documentElement.clientHeight,
+    visualScale: window.visualViewport ? Math.round(window.visualViewport.scale * 100) / 100 : null,
     visualWidth: window.visualViewport ? Math.round(window.visualViewport.width) : null,
     visualHeight: window.visualViewport ? Math.round(window.visualViewport.height) : null,
     mqLandscape: typeof window.matchMedia === "function" ? window.matchMedia("(orientation: landscape)").matches : null,
@@ -43,6 +46,22 @@ export function useScreen() {
   const [landscape, setLandscape] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [lastError, setLastError] = useState<string | null>(null);
+  // Physical position (motion sensor) — explanation only, never the layout.
+  const [physical, setPhysical] = useState<"deitado" | "em pé" | "plano" | null>(null);
+  useEffect(() => {
+    if (typeof window === "undefined" || !("DeviceOrientationEvent" in window)) return;
+    let last: string | null = null;
+    let tick = 0;
+    const on = (e: DeviceOrientationEvent) => {
+      const now = Date.now();
+      if (now - tick < 500) return; // a few reads per second at most
+      tick = now;
+      const p = physicalPosition(e.beta, e.gamma);
+      if (p !== last) { last = p; setPhysical(p); }
+    };
+    window.addEventListener("deviceorientation", on);
+    return () => window.removeEventListener("deviceorientation", on);
+  }, []);
   const infoRef = useRef<ScreenInfo | null>(null);
 
   useEffect(() => {
@@ -62,6 +81,10 @@ export function useScreen() {
       if (settle) clearTimeout(settle);
       settle = setTimeout(() => {
         settle = null;
+        // Some browsers update innerWidth/innerHeight AFTER the last resize
+        // event of a rotation: read the area again now, not the stale copy.
+        const fresh = read();
+        if (!same(infoRef.current, fresh)) { infoRef.current = fresh; setInfo(fresh); }
         const cur = infoRef.current;
         const l = cur ? isLandscapeArea(cur.innerWidth, cur.innerHeight) : land;
         if (l !== lastLand) { lastLand = l; setLandscape(l); diag("tela", `área ${cur?.innerWidth}×${cur?.innerHeight} → ${l ? "horizontal" : "vertical"}`); }
@@ -69,7 +92,14 @@ export function useScreen() {
     };
     const schedule = () => { if (!raf) raf = requestAnimationFrame(apply); };
     const onVis = () => { if (document.visibilityState === "visible") { diag("app", "voltou ao primeiro plano"); schedule(); } else diag("app", "foi para segundo plano"); };
-    const onOrient = () => { diag("orientação", `mudou (${(screen.orientation as Orient | undefined)?.type ?? "?"})`); schedule(); };
+    let late: ReturnType<typeof setTimeout> | null = null;
+    const onOrient = () => {
+      diag("orientação", `mudou (${(screen.orientation as Orient | undefined)?.type ?? "?"})`);
+      schedule();
+      // safety net: one more read once the browser finished the rotation
+      if (late) clearTimeout(late);
+      late = setTimeout(() => { late = null; schedule(); }, 900);
+    };
     apply();
     const mq = window.matchMedia?.("(orientation: landscape)");
     const o = screen.orientation as Orient | undefined;
@@ -84,6 +114,7 @@ export function useScreen() {
     return () => {
       if (raf) cancelAnimationFrame(raf);
       if (settle) clearTimeout(settle);
+      if (late) clearTimeout(late);
       window.removeEventListener("resize", schedule);
       window.removeEventListener("orientationchange", onOrient);
       mq?.removeEventListener?.("change", schedule);
@@ -111,6 +142,6 @@ export function useScreen() {
   }, []);
   const exitFullscreen = useCallback(async () => { await fsExit("usuario"); setLastError(fsLastError()); }, []);
 
-  return { info, landscape, lastError, message, dismissMessage: () => setMessage(null), enterFullscreen, exitFullscreen, isFullscreen: !!info?.fullscreenElement };
+  return { info, landscape, physical, lastError, message, dismissMessage: () => setMessage(null), enterFullscreen, exitFullscreen, isFullscreen: !!info?.fullscreenElement };
 }
 export type ScreenState = ReturnType<typeof useScreen>;

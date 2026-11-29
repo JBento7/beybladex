@@ -27,12 +27,17 @@ export function chooseLayout(pref: LayoutPref, landscape: boolean): "camera" | "
   return landscape ? "camera" : "padrao";
 }
 
-export const ROTATE_HINT = "Confira se a rotação automática do aparelho está ativada e gire o celular.";
+export const ROTATE_HINT = "Ative a rotação automática do celular e gire o aparelho.";
+/** Installed app (icon) created while the manifest said "portrait": Android keeps it upright until it updates the app. */
+export const OLD_ICON_HINT = "Se você abriu pelo ícone instalado, ele pode estar com uma configuração antiga que trava em retrato: abra o site pelo navegador ou remova e adicione o ícone de novo.";
 export const LOCK_FAILED = "Não foi possível girar automaticamente. Ative a rotação automática e deite o aparelho.";
 
 export type ScreenInfo = {
   innerWidth: number;
   innerHeight: number;
+  docWidth?: number;
+  docHeight?: number;
+  visualScale?: number | null;
   visualWidth: number | null;
   visualHeight: number | null;
   mqLandscape: boolean | null;
@@ -45,22 +50,26 @@ export type ScreenInfo = {
 };
 
 /** Plain-text diagnostics — technical facts only (no tokens, credentials or personal data). */
-export function diagnosticsText(i: ScreenInfo, extra: { layout: string; pref: LayoutPref; version: string; lastError: string | null; userAgent: string }): string {
+export function diagnosticsText(i: ScreenInfo, extra: { layout: string; pref: LayoutPref; version: string; lastError: string | null; userAgent: string; forced?: boolean; physical?: string | null }): string {
   const yn = (b: boolean | null) => (b == null ? "indisponível" : b ? "sim" : "não");
+  const b = browserOf(extra.userAgent);
   return [
     "Diagnóstico de tela — placar LBL",
-    `Janela (área da página): ${i.innerWidth} × ${i.innerHeight} → ${isLandscapeArea(i.innerWidth, i.innerHeight) ? "horizontal" : "vertical"}`,
-    `Área visual (visualViewport): ${i.visualWidth != null ? `${Math.round(i.visualWidth)} × ${Math.round(i.visualHeight ?? 0)}` : "indisponível"}`,
+    `Navegador: ${b.browser}${b.version ? ` ${b.version}` : ""} · Android: ${b.android ?? "não informado"}`,
+    `Janela (innerWidth × innerHeight): ${i.innerWidth} × ${i.innerHeight} → ${isLandscapeArea(i.innerWidth, i.innerHeight) ? "horizontal" : "vertical"}`,
+    `documentElement: ${i.docWidth ?? "?"} × ${i.docHeight ?? "?"}`,
+    `Área visual (visualViewport): ${i.visualWidth != null ? `${Math.round(i.visualWidth)} × ${Math.round(i.visualHeight ?? 0)}${i.visualScale != null ? ` · escala ${i.visualScale}` : ""}` : "indisponível"}`,
+    `Posição física (sensor, só informativo): ${extra.physical ?? "indisponível"}`,
     `matchMedia (orientation: landscape): ${yn(i.mqLandscape)}`,
     `screen.orientation: ${i.orientationType ?? "indisponível"}${i.orientationAngle != null ? ` (${i.orientationAngle}°)` : ""}`,
     `Em tela cheia: ${i.fullscreenElement ?? "não"}`,
     `requestFullscreen disponível: ${yn(i.canFullscreen)}`,
     `screen.orientation.lock disponível: ${yn(i.canLock)}`,
     `Aplicativo instalado (standalone): ${yn(i.standalone)}`,
-    `Layout do placar: ${extra.layout} (preferência: ${extra.pref})`,
+    `Layout escolhido: ${extra.layout} · preferência salva: ${extra.pref}${extra.forced ? " · padrão fixado nesta sessão" : ""}`,
     `Versão do aplicativo: ${extra.version}`,
     `Último erro de tela cheia/orientação: ${extra.lastError ?? "nenhum"}`,
-    `Navegador: ${extra.userAgent}`,
+    `User agent: ${extra.userAgent}`,
   ].join("\n");
 }
 
@@ -72,4 +81,31 @@ export function describeError(e: unknown): string {
     return `${n}${m ? `: ${m}` : ""}`.slice(0, 200);
   }
   return String(e).slice(0, 200);
+}
+
+/** Browser name/version and Android version from the user agent (Chrome reduces it to "Android 10; K"). */
+export function browserOf(ua: string): { browser: string; version: string | null; android: string | null } {
+  const m = (re: RegExp) => ua.match(re)?.[1] ?? null;
+  const android = m(/Android ([\d.]+)/);
+  const androidOut = android === "10" && /Android 10; K\)/.test(ua) ? "oculto pelo Chrome (UA reduzido)" : android;
+  if (/SamsungBrowser\//.test(ua)) return { browser: "Samsung Internet", version: m(/SamsungBrowser\/([\d.]+)/), android: androidOut };
+  if (/EdgA?\//.test(ua)) return { browser: "Edge", version: m(/EdgA?\/([\d.]+)/), android: androidOut };
+  if (/Firefox\//.test(ua)) return { browser: "Firefox", version: m(/Firefox\/([\d.]+)/), android: androidOut };
+  if (/OPR\//.test(ua)) return { browser: "Opera", version: m(/OPR\/([\d.]+)/), android: androidOut };
+  if (/; wv\)/.test(ua)) return { browser: "WebView (app)", version: m(/Chrome\/([\d.]+)/), android: androidOut };
+  if (/Chrome\//.test(ua)) return { browser: "Chrome", version: m(/Chrome\/([\d.]+)/), android: androidOut };
+  if (/Safari\//.test(ua)) return { browser: "Safari", version: m(/Version\/([\d.]+)/), android: androidOut };
+  return { browser: "desconhecido", version: null, android: androidOut };
+}
+
+/**
+ * Physical position from the motion sensor (DeviceOrientation beta/gamma) —
+ * ONLY to explain "the phone is lying down but the page stays upright"; the
+ * layout never depends on it.
+ */
+export function physicalPosition(beta: number | null | undefined, gamma: number | null | undefined): "deitado" | "em pé" | "plano" | null {
+  if (beta == null || gamma == null) return null;
+  const b = Math.abs(beta), g = Math.abs(gamma);
+  if (b < 25 && g < 25) return "plano";
+  return g > b ? "deitado" : "em pé";
 }
