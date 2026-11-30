@@ -3,3 +3,6 @@ node_modules/
 *.tsbuildinfo
 .env
 .claude/
+
+# Saída local de scripts/investigar-suico.ts (contém nomes de jogadores)
+investigacao/
