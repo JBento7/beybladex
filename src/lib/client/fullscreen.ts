@@ -65,12 +65,13 @@ export function requestFullscreen(source: FsSource): Promise<void> {
 }
 
 /** Orientation lock (only if the API exists), after full screen. Never from resize events. */
-export async function lockLandscape(): Promise<{ ok: boolean; error?: string }> {
+export async function lockOrientation(kind: "landscape" | "portrait"): Promise<{ ok: boolean; error?: string }> {
   const o = (typeof screen !== "undefined" ? screen.orientation : undefined) as Orient | undefined;
   if (typeof o?.lock !== "function") { setErr("screen.orientation.lock indisponível"); return { ok: false, error: "indisponível" }; }
-  try { await o.lock("landscape"); lockOwned = true; diag("orientação", "bloqueio em paisagem aceito"); return { ok: true }; }
+  try { await o.lock(kind); lockOwned = true; diag("orientação", `bloqueio em ${kind === "landscape" ? "paisagem" : "retrato"} aceito`); return { ok: true }; }
   catch (e) { const d = describeError(e); setErr(`bloqueio de orientação recusado — ${d}`); return { ok: false, error: d }; }
 }
+export const lockLandscape = () => lockOrientation("landscape");
 
 /** Leaves full screen only when `source` (or the user) owns it; releases only our own lock. */
 export async function exitFullscreen(source: FsSource): Promise<void> {

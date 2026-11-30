@@ -5,7 +5,7 @@ Ao tocar em "Arbitrar", o placar abre com até duas etapas por cima (`OpeningSte
 ## 1 de 2 · VAR
 
 - Pergunta: "Deseja usar o VAR nesta partida?".
-- **Sim, ativar VAR:** pede a câmera (permissão do navegador quando preciso), entra no modo câmera/paisagem pelo mesmo `enterVar` do botão "Modo câmera" e mostra a prévia, com "Conferir enquadramento" e "Continuar →".
+- **Sim, ativar VAR:** primeiro pergunta **Retrato ou Paisagem** (`docs/PLACAR-CLAREZA.md` §2). Depois pede a câmera (permissão do navegador quando preciso), entra no layout escolhido pelo mesmo `enterVar` e mostra a prévia, com "Conferir enquadramento" e "Continuar →".
 - **Câmera falhou ou permissão negada:** "Tentar novamente" ou "Continuar sem VAR".
 - **Não, continuar sem VAR:** placar padrão, câmera desligada. "Ativar VAR" continua no menu para depois.
 - A escolha não depende do modo com ou sem telão Arena.

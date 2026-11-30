@@ -9,6 +9,8 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { FINISH_TYPE_POINTS } from "@/lib/scoring";
+import { FINISH_GUIDE, finishAria, misslaunchHint } from "@/lib/finishGuide";
+import { VAR_ORIENT_LABEL, canChangeOrientation, type VarOrient } from "@/lib/varOrientation";
 import { QUALITY, formatBytes, formatDuration, type QualityKey } from "@/lib/replayCore";
 import { LIGHT_MESSAGE, containRect, toElement } from "@/lib/cameraFraming";
 import type { ReplayRecorder } from "@/lib/client/useReplayRecorder";
@@ -27,8 +29,12 @@ export const FINISHES: { type: FinishType; label: string }[] = [
 ];
 
 export function PlayerColumn({
-  playerId, name, color, side, sideLabel, points, setsWon, setsToWin, goal, onScore, disabled, blockedNote, flash, align,
+  playerId, name, color, side, sideLabel, points, setsWon, setsToWin, goal, onScore, disabled, blockedNote, flash, align, opponentName, confirmedText = null,
 }: {
+  /** For the Misslaunch explanation (who erred, who receives the point). */
+  opponentName: string;
+  /** "✓ +2 Over" for a moment after the server confirmed a point for THIS player. */
+  confirmedText?: string | null;
   playerId: string;
   name: string;
   color: string;
@@ -48,7 +54,7 @@ export function PlayerColumn({
   return (
     <section
       aria-label={`${name}, ${sideLabel}`}
-      className={`lbl-cam-col min-h-0 flex flex-col rounded-xl border bg-card overflow-hidden transition-shadow ${flash ? "shadow-[0_0_0_3px_var(--pc)]" : ""}`}
+      className={`lbl-cam-col relative min-h-0 flex flex-col rounded-xl border bg-card overflow-hidden transition-shadow ${flash || confirmedText ? "shadow-[0_0_0_3px_var(--pc)]" : ""}`}
       style={{ borderColor: color, ["--pc" as string]: color }}
     >
       <div className={`shrink-0 px-2.5 pt-2 pb-1.5 border-t-4 ${align === "right" ? "text-right" : ""}`} style={{ borderTopColor: color }}>
@@ -60,6 +66,7 @@ export function PlayerColumn({
           <span aria-hidden="true" className="inline-block w-2.5 h-2.5 rounded-full align-middle mx-1" style={{ background: color }} />{name}
         </button>
         <div className={`text-xs font-black tracking-widest ${side === "B" ? "text-[#38BDF8]" : side === "X" ? "text-brand-yellow" : "text-gray-400"}`}>{sideLabel}</div>
+        {confirmedText && <div role="status" className="mt-1 rounded-md px-2 py-0.5 text-sm font-black text-black" style={{ background: color }}>✓ {confirmedText}</div>}
         <div className={`flex items-end gap-2 ${align === "right" ? "flex-row-reverse" : ""}`}>
           <span className="lbl-cam-pts font-black tabular-nums leading-none text-white" style={{ fontSize: "clamp(40px, 9vh, 72px)" }} aria-label={`${points} pontos no set`}>{points}</span>
           <span className="text-xs text-gray-300 pb-1.5">
@@ -70,26 +77,29 @@ export function PlayerColumn({
         <div className="text-[12px] text-gray-400">{goal}</div>
       </div>
       <div className="flex-1 min-h-0 overflow-y-auto px-2 pb-2 grid gap-1.5 content-start lbl-cam-btns">
-        {FINISHES.map(({ type, label }) => (
+        {FINISHES.map(({ type }) => (
           <button
             key={type} type="button" disabled={disabled} onClick={() => onScore(playerId, type)}
-            aria-label={`+${FINISH_TYPE_POINTS[type]} ${label} para ${name}`}
-            className={`min-h-[44px] rounded-lg border-2 bg-[#0B0F14] px-2 py-1.5 flex items-center gap-2 active:scale-[0.96] active:brightness-150 transition-transform disabled:opacity-40 ${align === "right" ? "flex-row-reverse text-right" : "text-left"}`}
+            aria-label={finishAria(type, FINISH_TYPE_POINTS[type], name)}
+            className={`min-h-[44px] rounded-lg border-2 bg-[#0B0F14] px-2 py-1 flex flex-col justify-center active:scale-[0.96] active:brightness-150 transition-transform disabled:opacity-40 ${align === "right" ? "items-end text-right" : "items-start text-left"}`}
             style={{ borderColor: color }}
           >
-            <span className="font-black tabular-nums" style={{ color, fontSize: "clamp(20px, 3.2vw, 30px)" }}>+{FINISH_TYPE_POINTS[type]}</span>
-            <span className="font-bold text-white" style={{ fontSize: "clamp(14px, 1.8vw, 18px)" }}>{label}</span>
+            {/* the value is never cut: only the name may be shortened */}
+            <span className={`flex max-w-full items-baseline gap-1 font-black text-white leading-tight ${align === "right" ? "justify-end" : ""}`} style={{ fontSize: "clamp(15px, 2vw, 20px)" }}>
+              <span className="min-w-0 truncate">{FINISH_GUIDE[type as keyof typeof FINISH_GUIDE].label}</span><span className="shrink-0" style={{ color }}><span className="lbl-cam-dot">· </span>+{FINISH_TYPE_POINTS[type]}</span>
+            </span>
+            <span className="text-gray-400 leading-tight" style={{ fontSize: "clamp(11px, 1.4vw, 13px)" }}>{FINISH_GUIDE[type as keyof typeof FINISH_GUIDE].hint}</span>
           </button>
         ))}
         <div className="lbl-cam-miss mt-1 pt-1.5 border-t border-dashed border-line">
           <button
             type="button" disabled={disabled} onClick={() => onScore(playerId, "MISSLAUNCH")}
-            aria-label={`+${FINISH_TYPE_POINTS.MISSLAUNCH} Misslaunch para ${name}`}
-            className={`w-full min-h-[44px] rounded-lg border bg-card px-2 flex items-center justify-center gap-2 text-sm disabled:opacity-40 ${align === "right" ? "flex-row-reverse" : ""}`}
+            aria-label={finishAria("MISSLAUNCH", FINISH_TYPE_POINTS.MISSLAUNCH, name, opponentName)}
+            className={`w-full min-h-[44px] rounded-lg border bg-card px-2 py-1 flex flex-col justify-center text-sm disabled:opacity-40 ${align === "right" ? "items-end text-right" : "items-start text-left"}`}
             style={{ borderColor: `${color}66` }}
           >
-            <span className="font-black tabular-nums" style={{ color }}>+{FINISH_TYPE_POINTS.MISSLAUNCH}</span>
-            <span className="font-bold text-gray-300">Misslaunch</span>
+            <span className="font-bold text-gray-200">Misslaunch <span style={{ color }}>· +{FINISH_TYPE_POINTS.MISSLAUNCH}</span></span>
+            <span className="text-[11px] text-gray-400 leading-tight">{misslaunchHint(name, opponentName, FINISH_TYPE_POINTS.MISSLAUNCH)}</span>
           </button>
         </div>
         {blockedNote && <p className="text-[12px] text-gray-400" role="status">{blockedNote}</p>}
@@ -162,7 +172,11 @@ export function CameraLive({ r, cam, guides, hidden, onEnable, children }: {
  * torch, preview/guide, layout, full screen, storage and diagnostics.
  * Rendered inside the scoreboard portal (inside the full-screen tree).
  */
-export function VarSettings({ r, cam, onClose, onSetup, onDiagnostics, onVideos, pref, onPref, fullscreen, guides, onGuides, preview, onPreview, onPanel, onRestoreView, onResetLayout, extra }: {
+export function VarSettings({ r, cam, onClose, onSetup, onDiagnostics, onVideos, pref, onPref, fullscreen, guides, onGuides, preview, onPreview, onPanel, onRestoreView, onResetLayout, extra, orient, onOrient, onDisableVar }: {
+  /** VAR orientation chosen by the operator (lib/varOrientation): changes only between recordings. */
+  orient?: VarOrient | null; onOrient?: (o: VarOrient) => void;
+  /** Turning the camera off here also turns the VAR off for this match (standard scoreboard). */
+  onDisableVar?: () => void;
   r: ReplayRecorder; cam: CameraControls; onClose: () => void; onSetup: () => void; onDiagnostics: () => void; onVideos: () => void;
   pref: LayoutPref; onPref: (p: LayoutPref) => void; fullscreen: { on: boolean; toggle: () => void };
   guides?: boolean; onGuides?: (v: boolean) => void; preview?: boolean; onPreview?: (v: boolean) => void; onPanel?: () => void;
@@ -201,7 +215,20 @@ export function VarSettings({ r, cam, onClose, onSetup, onDiagnostics, onVideos,
               </div>
             )}
           </div>
-          <button type="button" disabled={busy} onClick={() => { void r.disableCamera(); onClose(); }} className={row}>Desativar câmera</button>
+          <button type="button" disabled={busy} onClick={() => { if (onDisableVar) onDisableVar(); else void r.disableCamera(); onClose(); }} className={row}>Desativar VAR (desligar câmera)</button>
+        </>
+      )}
+
+      {onOrient && (
+        <>
+          <b className="text-xs text-gray-400 mt-1">Orientação do VAR</b>
+          <div className="grid grid-cols-2 gap-1.5" role="radiogroup" aria-label="Orientação do VAR">
+            {(["retrato", "paisagem"] as const).map((o) => (
+              <button key={o} type="button" role="radio" aria-checked={orient === o} disabled={!canChangeOrientation(busy).ok} onClick={() => { onOrient(o); onClose(); }}
+                className={`min-h-[44px] rounded-lg border font-bold disabled:opacity-40 ${orient === o ? "border-brand-yellow text-brand-yellow" : "border-line text-gray-200"}`}>{o === "retrato" ? "▯ " : "▭ "}{VAR_ORIENT_LABEL[o].title}</button>
+            ))}
+          </div>
+          <p className="text-[11px] text-gray-400">{busy ? canChangeOrientation(true).reason : "Câmera, vídeos e pontos são mantidos. O vídeo gravado não é girado nem recortado."}</p>
         </>
       )}
 

@@ -1,5 +1,7 @@
 "use client";
 
+import { finishAria, finishButtonText, FINISH_GUIDE, lastLaunchShort, misslaunchHint, scoredText } from "@/lib/finishGuide";
+import { VAR_ORIENT_KEY, parseVarOrient, varArrangement, type VarOrient } from "@/lib/varOrientation";
 import OpeningSteps, { type VarPhase } from "./OpeningSteps";
 import { openingPlan, parseVarPref, varPrefKey, type OpeningPlan, type VarPref } from "@/lib/openingSteps";
 import { useState, useEffect, useCallback, useRef, useId, Component, type ReactNode } from "react";
@@ -237,6 +239,9 @@ export default function ScoreModal({
   const [showManual, setShowManual] = useState(false);
   // Brief visual pulse on the scored side (mobile tap feedback).
   const [flash, setFlash] = useState<"left" | "right" | null>(null);
+  // After the SERVER confirmed: "+2 Over para Dominic" on that player's column for a moment.
+  const [scored, setScored] = useState<{ playerId: string; text: string; short: string } | null>(null);
+  const scoredTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Which battle the judge has started (reveals the scoring board). The 3-2-1
   // countdown plays on the ARENA display, not here.
@@ -276,7 +281,16 @@ export default function ScoreModal({
   // "Restaurar visualização padrão" (diagnostics) / camera-mode error: standard
   // layout for this session, whatever the orientation.
   const [forceStandard, setForceStandard] = useState(false);
-  const cameraMode = !forceStandard && chooseLayout(layoutPref, scr.landscape) === "camera";
+  // VAR orientation chosen by the operator (lib/varOrientation), kept on this
+  // device; and whether the VAR is on for THIS match. With the VAR on, the
+  // layout follows the CHOICE — never the rotation of the device.
+  const [varOrient, setVarOrientState] = useState<VarOrient | null>(null);
+  useEffect(() => { try { setVarOrientState(parseVarOrient(localStorage.getItem(VAR_ORIENT_KEY))); } catch { /* preference only */ } }, []);
+  const saveVarOrient = (o: VarOrient) => { setVarOrientState(o); try { localStorage.setItem(VAR_ORIENT_KEY, o); } catch { /* preference only */ } };
+  const [varOn, setVarOn] = useState(false);
+  useEffect(() => { if (!open) return; try { setVarOn(localStorage.getItem(varPrefKey(matchId)) === "on"); } catch { /* preference only */ } }, [open, matchId]);
+  const varLayout = varOn && varOrient ? varArrangement(varOrient, scr.landscape) : null;
+  const cameraMode = !forceStandard && (varLayout ? true : chooseLayout(layoutPref, scr.landscape) === "camera");
   // The sensor says "lying down" but the browser still gives an upright area:
   // system rotation off, browser rotation lock, or an old installed icon.
   const uprightButLying = open && !scr.landscape && scr.physical === "deitado";
@@ -609,7 +623,10 @@ export default function ScoreModal({
     setPhase("confirmed");
     setLastResult("saved");
     setErr(null);
-    setStatusMsg(`Ponto confirmado — ${launchText({ playerName: p.scorerName, finishType: p.finishType, points: p.points, setNumber: p.setNumber })}`);
+    setStatusMsg(`✓ ${scoredText(p.scorerName, p.finishType, p.points)}`);
+    setScored({ playerId: p.scorerId, text: scoredText(p.scorerName, p.finishType, p.points), short: `+${p.points} ${FINISH_GUIDE[p.finishType as keyof typeof FINISH_GUIDE]?.label ?? p.finishType}` });
+    if (scoredTimer.current) clearTimeout(scoredTimer.current);
+    scoredTimer.current = setTimeout(() => setScored(null), 2200);
     if (confirmTimer.current) clearTimeout(confirmTimer.current);
     confirmTimer.current = setTimeout(() => { setPhase((ph) => (ph === "confirmed" ? "idle" : ph)); setStatusMsg(""); }, 2500);
     // Telão: animation only for a CONFIRMED launch, and only while it is fresh
@@ -1072,40 +1089,44 @@ export default function ScoreModal({
   // slim secondary button (rare, avoids mis-taps and saves space on mobile).
   function ScoreColumn({ player, color, side }: { player: Player; color: string; side: "left" | "right" }) {
     const main = FINISH_BTNS.filter((b) => b.type !== "MISSLAUNCH");
-    const miss = FINISH_BTNS.find((b) => b.type === "MISSLAUNCH");
+    const name = player.bladerName || player.name;
+    const opp = player.id === player1.id ? p2Name : p1Name;
+    const sideKind = sideOfId(player.id);
+    const ok = scored?.playerId === player.id;
     return (
-      <div className="flex flex-col gap-2.5 h-full">
-        {main.map(({ type, label }) => (
+      <section aria-label={`${name}, ${sideText(player.id)}`} className={`flex flex-col gap-2 h-full rounded-xl transition-shadow ${ok ? "shadow-[0_0_0_3px_var(--pc)]" : ""}`} style={{ ["--pc" as string]: color }}>
+        {/* who these buttons score for: name + side, always visible */}
+        <div className={`rounded-lg border-t-4 bg-card px-2 py-1.5 ${side === "right" ? "text-right" : ""}`} style={{ borderTopColor: color }}>
+          <div className="text-base font-black text-white leading-tight break-words">
+            <span aria-hidden="true" className="inline-block w-2.5 h-2.5 rounded-full align-middle mr-1" style={{ background: color }} />{name}
+          </div>
+          <div className={`text-[11px] font-black tracking-widest ${sideKind === "B" ? "text-[#38BDF8]" : sideKind === "X" ? "text-brand-yellow" : "text-gray-400"}`}>{sideText(player.id)}</div>
+          {ok && <div role="status" className="mt-1 rounded-md px-2 py-0.5 text-sm font-black text-black" style={{ background: color }}>✓ {scored!.short}</div>}
+        </div>
+        {main.map(({ type }) => (
           <button
             key={type}
             onClick={() => addPoint(player.id, type)}
             disabled={!!pending || undoBusy}
-            aria-label={`+${FINISH_TYPE_POINTS[type]} ${label} para ${player.bladerName || player.name}`}
-            className={`relative rounded-lg border-2 bg-card hover:brightness-125 disabled:opacity-40 transition-all active:scale-[0.94] px-3 py-3 min-h-[64px] flex-1 flex items-center ${
-              side === "right" ? "flex-row-reverse text-right" : "text-left"
-            } gap-2`}
+            aria-label={finishAria(type, FINISH_TYPE_POINTS[type], name)}
+            className={`relative rounded-lg border-2 bg-card hover:brightness-125 disabled:opacity-40 transition-all active:scale-[0.94] px-3 py-2 min-h-[64px] flex-1 flex flex-col justify-center ${side === "right" ? "items-end text-right" : "items-start text-left"}`}
             style={{ borderColor: color }}
           >
-            <span className="text-4xl font-black tabular-nums" style={{ color }}>+{FINISH_TYPE_POINTS[type]}</span>
-            <span className="flex-1 min-w-0">
-              <span className="block text-xl font-black text-white leading-tight">{label}</span>
-              <span className="block text-xs text-gray-500 uppercase tracking-wide">Finish</span>
-            </span>
+            <span className="text-xl font-black text-white leading-tight">{FINISH_GUIDE[type as keyof typeof FINISH_GUIDE].label} <span style={{ color }}>· +{FINISH_TYPE_POINTS[type]}</span></span>
+            <span className="text-xs text-gray-400 leading-tight">{FINISH_GUIDE[type as keyof typeof FINISH_GUIDE].hint}</span>
           </button>
         ))}
-        {miss && (
-          <button
-            onClick={() => addPoint(player.id, miss.type)}
-            disabled={!!pending || undoBusy}
-            aria-label={`+1 Misslaunch para ${player.bladerName || player.name}`}
-            className={`rounded-lg border bg-card hover:brightness-125 disabled:opacity-40 transition-all active:scale-[0.94] px-3 py-3.5 min-h-[64px] flex items-center justify-center gap-2 opacity-90 ${side === "right" ? "flex-row-reverse" : ""}`}
-            style={{ borderColor: `${color}55` }}
-          >
-            <span className="text-lg font-black tabular-nums" style={{ color }}>+1</span>
-            <span className="text-base font-bold text-gray-300">Misslaunch</span>
-          </button>
-        )}
-      </div>
+        <button
+          onClick={() => addPoint(player.id, "MISSLAUNCH")}
+          disabled={!!pending || undoBusy}
+          aria-label={finishAria("MISSLAUNCH", FINISH_TYPE_POINTS.MISSLAUNCH, name, opp)}
+          className={`rounded-lg border bg-card hover:brightness-125 disabled:opacity-40 transition-all active:scale-[0.94] px-3 py-2 min-h-[56px] flex flex-col justify-center opacity-90 ${side === "right" ? "items-end text-right" : "items-start text-left"}`}
+          style={{ borderColor: `${color}55` }}
+        >
+          <span className="text-base font-bold text-gray-200">{finishButtonText("MISSLAUNCH", FINISH_TYPE_POINTS.MISSLAUNCH)}</span>
+          <span className="text-[11px] text-gray-400 leading-tight">{misslaunchHint(name, opp, FINISH_TYPE_POINTS.MISSLAUNCH)}</span>
+        </button>
+      </section>
     );
   }
 
@@ -1114,8 +1135,11 @@ export default function ScoreModal({
   /** "Modo câmera": from the tap — full screen + landscape lock (if any) through
    *  the single controller, the VAR layout, and the camera if it's off. Never
    *  starts a battle or a recording. Works even if full screen/lock are refused. */
-  const enterVar = () => {
-    void scr.enterFullscreen();
+  const enterVar = (orient?: VarOrient) => {
+    const o = orient ?? varOrient ?? "paisagem";
+    saveVarOrient(o);
+    setVarOn(true);
+    void scr.enterFullscreen(o);
     setForceStandard(false); // an explicit "Modo câmera" always wins over a fixed standard view
     setCameraMode(true);
     try { localStorage.setItem(varPrefKey(matchId), "on"); } catch { /* preference only */ }
@@ -1124,10 +1148,16 @@ export default function ScoreModal({
   // ── Opening step handlers ──
   const saveVarPref = (v: "on" | "off") => { try { localStorage.setItem(varPrefKey(matchId), v); } catch { /* preference only */ } };
   const afterVar = () => { setGateStep(plan?.sidesStep && needSides ? "sides" : null); };
-  const varYes = () => { saveVarPref("on"); setVarPhase(replay.stream ? "ready" : "preparing"); enterVar(); };
+  const varYes = () => { setVarPhase("orient"); }; // next: retrato or paisagem (nothing turned on yet)
+  const varOrientChosen = (o: VarOrient) => { saveVarPref("on"); setVarPhase(replay.stream ? "ready" : "preparing"); enterVar(o); };
+  /** "Desativar VAR" in Ajustes: camera off and standard scoreboard for this match. */
+  const disableVar = () => { if (replayBusy) return; saveVarPref("off"); setVarOn(false); setCameraMode(false); void replay.disableCamera(); };
+  /** "Ajustes → Orientação do VAR": only between recordings; camera, clips and points are kept. */
+  const changeOrient = (o: VarOrient) => { if (replayBusy) return; saveVarOrient(o); void scr.enterFullscreen(o); diag("layout", `orientação do VAR: ${o}`); };
   const varRetry = () => { setVarPhase("preparing"); replay.dismissMessage(); void replay.enableCamera(); };
   const varNo = () => {
     saveVarPref("off");
+    setVarOn(false);
     setCameraMode(false); // standard scoreboard; "Ativar VAR" stays in the menu
     if (replay.stream && !replayBusy) void replay.disableCamera();
     if (replay.status === "error") replay.dismissMessage();
@@ -1184,7 +1214,7 @@ export default function ScoreModal({
         {state && (
           <button
             type="button"
-            onClick={enterVar}
+            onClick={() => enterVar()}
             aria-label="Modo câmera"
             title="Modo câmera: câmera no centro e jogadores nas laterais"
             className="shrink-0 h-11 min-w-[44px] px-3 flex items-center justify-center rounded-full bg-card border border-line text-gray-200 hover:text-white text-sm font-bold"
@@ -1253,33 +1283,33 @@ export default function ScoreModal({
 
   // Footer (outside the scroll area, above the safe area): the last confirmed
   // launch is named right above "Desfazer último lançamento".
-  const footer = state && !state.matchFinished && revealScoring ? (
+  const lastShort = lastLaunch ? lastLaunchShort(nameOf(lastLaunch.userId), lastLaunch.finishType, lastLaunch.points) : null;
+  // Shown during the battle AND between battles while there is a launch to undo
+  // (a wrong point can be fixed before starting the next battle).
+  const footer = state && !state.matchFinished && (revealScoring || !!lastLaunch) ? (
     <div className="shrink-0 px-3 sm:px-5 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] bg-app border-t border-line">
-      <p className="text-xs sm:text-sm text-gray-300 mb-1.5 break-words min-h-[1.25rem]">
-        {lastLaunch ? <>Último lançamento: <b className="text-white">{launchText({ playerName: nameOf(lastLaunch.userId), finishType: lastLaunch.finishType, points: lastLaunch.points, setNumber: lastLaunch.setNumber })}</b></> : "Nenhum lançamento nesta partida ainda."}
-      </p>
-      <button
-        type="button"
-        onClick={askReduel}
-        disabled={starting || !!reduelUi}
-        className="w-full mb-1.5 min-h-[44px] text-sm font-bold text-[#7fd4ff] bg-card border border-[#00aaff]/40 rounded-xl disabled:opacity-40"
-      >
-        ↺ Reduel — repetir lançamento
-      </button>
+      {/* "Repetir lançamento" is NOT a score correction: own area, own words. */}
+      {revealScoring && <section aria-label="Repetir lançamento" className="mb-2 rounded-xl border border-dashed border-[#00aaff]/40 px-2 py-1.5 flex items-center gap-2">
+        <p className="flex-1 min-w-0 text-[12px] text-gray-300 leading-tight"><b className="text-[#7fd4ff]">Repetir lançamento</b> — lançamento inválido: a batalha recomeça; pontos e sets não mudam.</p>
+        <button type="button" onClick={askReduel} disabled={starting || !!reduelUi} className="shrink-0 min-h-[44px] px-3 text-sm font-bold text-[#7fd4ff] bg-card border border-[#00aaff]/40 rounded-xl disabled:opacity-40">↺ Reduel</button>
+      </section>}
       <div className="flex items-stretch gap-2">
-        {!judgeOnly && <button
+        {!judgeOnly && revealScoring && <button
           onClick={startBattle}
           disabled={starting || !!pending}
-          className="flex-1 min-h-[52px] text-base font-bold text-blue-300 hover:text-white bg-card hover:bg-field border border-blue-500/40 hover:border-blue-400 px-3 py-3 rounded-xl transition-colors disabled:opacity-40"
+          className="flex-1 min-h-[52px] text-base font-bold text-blue-300 hover:text-white bg-card hover:bg-field border border-blue-500/40 hover:border-blue-400 px-3 py-2 rounded-xl transition-colors disabled:opacity-40"
         >
           {starting ? "Enviando…" : "🔄 Recontagem"}
         </button>}
+        {/* the launch it removes is written ON the button */}
         <button
           onClick={undoPoint}
           disabled={!lastLaunch || !!pending || undoBusy}
-          className="flex-[1.4] min-h-[52px] text-sm sm:text-base font-bold text-gray-200 hover:text-white bg-card hover:bg-field border border-line hover:border-red-500/50 px-3 py-3 rounded-xl transition-colors disabled:opacity-40"
+          aria-label={lastShort ? `Desfazer último lançamento: ${lastShort}` : "Desfazer último lançamento"}
+          className="flex-[1.6] min-h-[52px] text-left bg-card hover:bg-field border border-line hover:border-red-500/50 px-3 py-1.5 rounded-xl transition-colors disabled:opacity-40"
         >
-          {undoBusy ? "Desfazendo…" : "↩ Desfazer último lançamento"}
+          <span className="block text-sm sm:text-base font-bold text-gray-100">{undoBusy ? "Desfazendo…" : "↩ Desfazer último"}</span>
+          <span className="block text-[12px] text-gray-300 break-words">{lastShort ?? "Nenhum lançamento nesta partida ainda."}</span>
         </button>
       </div>
     </div>
@@ -1820,7 +1850,7 @@ export default function ScoreModal({
   const btn = "min-h-[44px] px-3 rounded-lg text-sm font-bold whitespace-nowrap disabled:opacity-40";
   const startLabel = reduelCount > 0 ? "▶ Iniciar novo lançamento" : judgeOnly ? "▶ Iniciar batalha" : `▶ Iniciar ${currentSetBattleCount === 0 ? "partida" : `batalha ${currentSetBattleCount + 1}`}`;
   const cameraView = (
-    <div className="lbl-cam" role="dialog" aria-modal="true" aria-label="Placar da partida — modo câmera">
+    <div className={`lbl-cam${varLayout ? ` lbl-cam--${varLayout.arrangement}` : ""}`} role="dialog" aria-modal="true" aria-label={`Placar da partida — VAR${varOrient && varLayout ? ` em ${varOrient}` : ""}`}>
       <header className="lbl-cam-head relative flex items-center gap-1.5 min-h-[44px] rounded-xl bg-[#151B23] border border-line px-2">
         <p className="flex-1 min-w-0 truncate text-sm font-bold text-white" title={headerLine}>{state ? `Arena ${state.arena} · Set ${currentSetNum}` : "Carregando…"}</p>
         <span className={`hidden sm:inline-flex rounded-full border px-2 py-0.5 text-[12px] ${tone[srv === "connected" ? "ok" : srv === "reconnecting" ? "wait" : "bad"]}`}>
@@ -1833,19 +1863,24 @@ export default function ScoreModal({
         <button type="button" onClick={() => setSettingsOpen(true)} aria-expanded={settingsOpen} className="min-h-[44px] min-w-[44px] px-2 rounded-lg border border-line text-gray-100 text-sm font-bold">⚙ Ajustes</button>
         <button type="button" onClick={handleClose} aria-label="Fechar placar" className="min-h-[44px] min-w-[44px] rounded-lg border border-line text-gray-200 text-lg">✕</button>
       </header>
-      <p className="lbl-cam-portrait-hint text-center text-[13px] text-amber-200">{uprightButLying ? `${ROTATE_HINT}${scr.info?.standalone ? ` ${OLD_ICON_HINT}` : ""}` : "Gire o celular para usar o VAR em paisagem."}</p>
+      {varLayout ? (
+        // chosen orientation: an instruction only when the device doesn't match — never a switch
+        varLayout.arrangement === "retrato" && varLayout.hint && <p className="lbl-cam-portrait-hint text-center text-[13px] text-amber-200">{varLayout.hint}{uprightButLying ? ` ${ROTATE_HINT}` : ""}</p>
+      ) : (
+        <p className="lbl-cam-portrait-hint text-center text-[13px] text-amber-200">{uprightButLying ? `${ROTATE_HINT}${scr.info?.standalone ? ` ${OLD_ICON_HINT}` : ""}` : "Gire o celular para usar o VAR em paisagem."}</p>
+      )}
 
       {state && (
         <>
           <div className="lbl-cam-left">
             <PlayerColumn playerId={L.player.id} name={L.name} color={L.color} side={sideOfId(L.player.id)} sideLabel={sideText(L.player.id)} points={L.pts}
               setsWon={leftIsP1 ? p1Sets : p2Sets} setsToWin={setsToWin} goal={`Primeiro a ${pointsToWinSet} pontos`} onScore={addPoint}
-              disabled={scoringBlocked} blockedNote={blockedNote} flash={flash === "left"} align="left" />
+              disabled={scoringBlocked} blockedNote={blockedNote} flash={flash === "left"} align="left" opponentName={R.name} confirmedText={scored?.playerId === L.player.id ? scored.short : null} />
           </div>
           <div className="lbl-cam-right">
             <PlayerColumn playerId={R.player.id} name={R.name} color={R.color} side={sideOfId(R.player.id)} sideLabel={sideText(R.player.id)} points={R.pts}
               setsWon={leftIsP1 ? p2Sets : p1Sets} setsToWin={setsToWin} goal={`Primeiro a ${pointsToWinSet} pontos`} onScore={addPoint}
-              disabled={scoringBlocked} blockedNote={blockedNote} flash={flash === "right"} align="right" />
+              disabled={scoringBlocked} blockedNote={blockedNote} flash={flash === "right"} align="right" opponentName={L.name} confirmedText={scored?.playerId === R.player.id ? scored.short : null} />
           </div>
         </>
       )}
@@ -1881,7 +1916,7 @@ export default function ScoreModal({
       <div className="lbl-cam-status" aria-live="polite" role="status">
         <div className="h-full min-h-[44px] rounded-xl bg-[#151B23] border border-line px-2 py-1 text-[12px] sm:text-sm text-gray-200 flex items-center gap-2">
           <span className={`flex-1 min-w-0 line-clamp-2 ${statusMsg ? statusTone : ""}`}>
-            {statusMsg || (lastLaunch ? <>Último: <b className="text-white">{launchText({ playerName: nameOf(lastLaunch.userId), finishType: lastLaunch.finishType, points: lastLaunch.points, setNumber: lastLaunch.setNumber })}</b></> : "Nenhum lançamento ainda.")}
+            {statusMsg || (lastShort ? <>Último: <b className="text-white">{lastShort}</b></> : "Nenhum lançamento ainda.")}
           </span>
           {phase === "verifying" && pending && (
             <button type="button" onClick={() => { if (verifyTimer.current) clearTimeout(verifyTimer.current); void verify(pending); }} className="shrink-0 min-h-[44px] px-2 rounded-lg border border-amber-500/50 text-amber-100 text-xs font-bold">Verificar agora</button>
@@ -1921,7 +1956,7 @@ export default function ScoreModal({
           )}
           {/* Reduel: while paused, or during a battle that isn't being recorded */}
           {state && !state.matchFinished && revealScoring && !recNow && (
-            <button type="button" onClick={askReduel} disabled={starting || !!reduelUi} className={`${btn} border border-[#38BDF8]/70 text-[#38BDF8]`}>↺ Reduel</button>
+            <button type="button" onClick={askReduel} disabled={starting || !!reduelUi} aria-label="Repetir lançamento (Reduel): pontos e sets não mudam" className={`${btn} border border-[#38BDF8]/70 text-[#38BDF8]`}>↺ Repetir lançamento</button>
           )}
           {replay.status === "saved" && replay.lastClipId && !replayClip && (
             <button type="button" onClick={() => { const c = replay.clips.find((x) => x.id === replay.lastClipId); if (c) setReplayClip(c); }} className={`${btn} bg-brand-yellow text-black`}>▶ Rever lance</button>
@@ -1936,7 +1971,10 @@ export default function ScoreModal({
           {!judgeOnly && revealScoring && state && !state.matchFinished && (
             <button type="button" onClick={startBattle} disabled={starting || !!pending} className={`${btn} border border-blue-500/50 text-blue-200`}>{starting ? "Enviando…" : "🔄 Recontagem"}</button>
           )}
-          <button type="button" onClick={undoPoint} disabled={!lastLaunch || !!pending || undoBusy || !!state?.matchFinished} className={`${btn} border border-line text-gray-100`}>{undoBusy ? "Desfazendo…" : "↩ Desfazer"}</button>
+          <button type="button" onClick={undoPoint} disabled={!lastLaunch || !!pending || undoBusy || !!state?.matchFinished} aria-label={lastShort ? `Desfazer último lançamento: ${lastShort}` : "Desfazer último lançamento"} className={`${btn} border border-line text-gray-100 leading-tight text-left`}>
+            <span className="block font-bold">{undoBusy ? "Desfazendo…" : "↩ Desfazer"}</span>
+            {lastShort && <span className="block text-[11px] text-gray-300 max-w-[11rem] truncate">{lastShort}</span>}
+          </button>
         </div>
       </div>
     </div>
@@ -1989,7 +2027,7 @@ export default function ScoreModal({
               varPhase={varPhase}
               cameraMessage={replay.message}
               stream={replay.stream}
-              onYes={varYes} onNo={varNo} onRetry={varRetry}
+              onYes={varYes} onNo={varNo} onRetry={varRetry} onOrient={varOrientChosen} savedOrient={varOrient}
               onFraming={() => setSetupOpen(true)} onVarDone={afterVar}
               player1={player1} player2={player2}
               pick={sidesPick} onPick={(id) => { setSidesPick(id); setSidesErr(null); }}
@@ -2008,6 +2046,7 @@ export default function ScoreModal({
               onPanel={cameraMode ? () => setPanelManual(true) : undefined}
               onRestoreView={restoreStandardView}
               onResetLayout={() => { setForceStandard(false); setLayoutPref("auto"); diag("layout", "preferência restaurada (automático)"); }}
+              orient={varOn ? varOrient : null} onOrient={varOn ? changeOrient : undefined} onDisableVar={disableVar}
               extra={<button type="button" onClick={goMyMatches} className="min-h-[44px] rounded-lg border border-line text-left px-3 text-sm text-gray-100">⌂ Minhas partidas</button>}
             />
           )}

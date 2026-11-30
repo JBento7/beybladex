@@ -11,7 +11,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { LOCK_FAILED, isLandscapeArea, physicalPosition, type ScreenInfo } from "@/lib/screenLayout";
-import { exitFullscreen as fsExit, fsElement, fsLastError, lockLandscape, requestFullscreen } from "./fullscreen";
+import { exitFullscreen as fsExit, fsElement, fsLastError, lockOrientation, requestFullscreen } from "./fullscreen";
 import { diag } from "./diagLog";
 
 type FsEl = HTMLElement & { webkitRequestFullscreen?: () => unknown };
@@ -126,21 +126,30 @@ export function useScreen() {
     };
   }, []);
 
-  /** From a tap: full screen (single controller), then the landscape lock if it exists. */
-  const enterFullscreen = useCallback(async () => {
+  /** From a tap: full screen (single controller), then the lock for the CHOSEN
+   *  orientation if the browser has one; otherwise an instruction. */
+  const enterFullscreen = useCallback(async (orient: "paisagem" | "retrato" = "paisagem") => {
     setMessage(null);
     await requestFullscreen("usuario");
-    const r = await lockLandscape();
+    const r = await lockOrientation(orient === "paisagem" ? "landscape" : "portrait");
     setLastError(fsLastError());
     setTimeout(() => {
-      if (!isLandscapeArea(window.innerWidth, window.innerHeight)) {
+      const landscapeNow = isLandscapeArea(window.innerWidth, window.innerHeight);
+      if (orient === "paisagem" && !landscapeNow) {
         if (r.ok) diag("orientação", "bloqueio aceito, mas a área continua vertical");
         setLastError(r.ok ? "Bloqueio de orientação aceito, mas a área da página continua vertical" : fsLastError());
         setMessage(LOCK_FAILED);
+      } else if (orient === "retrato" && landscapeNow) {
+        setMessage("Não foi possível manter em retrato automaticamente: segure o aparelho em pé."); // RETRATO_MSG
       }
     }, 800);
   }, []);
   const exitFullscreen = useCallback(async () => { await fsExit("usuario"); setLastError(fsLastError()); }, []);
+  // The instruction goes away by itself once the device is in the requested position.
+  const RETRATO_MSG = "Não foi possível manter em retrato automaticamente: segure o aparelho em pé.";
+  useEffect(() => {
+    if ((message === LOCK_FAILED && landscape) || (message === RETRATO_MSG && !landscape)) setMessage(null);
+  }, [message, landscape]);
 
   return { info, landscape, physical, lastError, message, dismissMessage: () => setMessage(null), enterFullscreen, exitFullscreen, isFullscreen: !!info?.fullscreenElement };
 }

@@ -7,9 +7,10 @@
 
 import { useEffect, useRef } from "react";
 import { stepLabel, type VarStep } from "@/lib/openingSteps";
+import { VAR_ORIENT_LABEL, type VarOrient } from "@/lib/varOrientation";
 
 type P = { id: string; name: string; bladerName?: string | null };
-export type VarPhase = "ask" | "preparing" | "ready" | "error";
+export type VarPhase = "ask" | "orient" | "preparing" | "ready" | "error";
 
 export default function OpeningSteps(props: {
   step: "var" | "sides";
@@ -19,6 +20,9 @@ export default function OpeningSteps(props: {
   cameraMessage: string | null;
   stream: MediaStream | null;
   onYes: () => void;
+  /** Retrato or paisagem (both are full VAR); the last choice on this device is marked. */
+  onOrient: (o: VarOrient) => void;
+  savedOrient: VarOrient | null;
   onNo: () => void;
   onRetry: () => void;
   onFraming: () => void;
@@ -50,7 +54,27 @@ export default function OpeningSteps(props: {
   );
 }
 
-function VarStepView({ varKind, varPhase, cameraMessage, stream, onYes, onNo, onRetry, onFraming, onVarDone, btn }: Parameters<typeof OpeningSteps>[0] & { btn: string }) {
+function VarStepView({ varKind, varPhase, cameraMessage, stream, onYes, onNo, onRetry, onFraming, onVarDone, onOrient, savedOrient, btn }: Parameters<typeof OpeningSteps>[0] & { btn: string }) {
+  if (varPhase === "orient") {
+    return (
+      <section>
+        <h2 id="abertura-titulo" className="text-2xl [@media(max-height:500px)]:text-xl font-black text-white">Como você vai segurar o aparelho?</h2>
+        <p className="mt-1 text-sm text-gray-300">As duas opções gravam e mostram o replay completo. A tela não troca sozinha se o aparelho girar.</p>
+        <div className="mt-4 grid grid-cols-2 gap-3" role="group" aria-label="Orientação do VAR">
+          {(["retrato", "paisagem"] as const).map((o) => (
+            <button key={o} type="button" onClick={() => onOrient(o)}
+              className={`min-h-[44px] rounded-xl border-2 p-3 text-left ${savedOrient === o ? "border-brand-yellow bg-brand-yellow/10" : "border-line bg-field"}`}>
+              <OrientSketch o={o} />
+              <span className="mt-2 block text-lg font-black text-white">{VAR_ORIENT_LABEL[o].title}</span>
+              <span className="block text-[12px] text-gray-300 leading-tight">{VAR_ORIENT_LABEL[o].desc}</span>
+              {savedOrient === o && <span className="mt-1 block text-[11px] font-bold text-brand-yellow">Usada da última vez</span>}
+            </button>
+          ))}
+        </div>
+        <button type="button" onClick={onNo} className="mt-3 w-full min-h-[44px] rounded-xl border border-line text-gray-200 font-bold">Não, continuar sem VAR</button>
+      </section>
+    );
+  }
   return (
     <section>
       <h2 id="abertura-titulo" className="text-2xl [@media(max-height:500px)]:text-xl font-black text-white">
@@ -96,6 +120,21 @@ function VarStepView({ varKind, varPhase, cameraMessage, stream, onYes, onNo, on
         </div>
       )}
     </section>
+  );
+}
+
+/** Miniature of each layout: camera (blue) and the two players' columns. */
+function OrientSketch({ o }: { o: VarOrient }) {
+  const cam = <div className="rounded-sm bg-[#38BDF8]/70 grid place-items-center text-[9px] font-bold text-black">câmera</div>;
+  const col = (c: string) => <div className="rounded-sm" style={{ background: c }} />;
+  return o === "retrato" ? (
+    <div aria-hidden="true" className="mx-auto w-[46px] h-[78px] rounded-md border-2 border-gray-400 p-1 grid grid-rows-[1fr_1.2fr] gap-1">
+      {cam}<div className="grid grid-cols-2 gap-1">{col("#38BDF8aa")}{col("#F5B700aa")}</div>
+    </div>
+  ) : (
+    <div aria-hidden="true" className="mx-auto w-[96px] h-[52px] rounded-md border-2 border-gray-400 p-1 grid grid-cols-[1fr_2fr_1fr] gap-1">
+      {col("#38BDF8aa")}{cam}{col("#F5B700aa")}
+    </div>
   );
 }
 
