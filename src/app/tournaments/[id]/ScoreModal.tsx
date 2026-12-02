@@ -1915,7 +1915,7 @@ export default function ScoreModal({
 
       <div className="lbl-cam-status" aria-live="polite" role="status">
         <div className="h-full min-h-[44px] rounded-xl bg-[#151B23] border border-line px-2 py-1 text-[12px] sm:text-sm text-gray-200 flex items-center gap-2">
-          <span className={`flex-1 min-w-0 line-clamp-2 ${statusMsg ? statusTone : ""}`}>
+          <span className={`flex-1 min-w-0 line-clamp-2 ${statusMsg ? statusTone : ""}`} title={statusMsg || (lastShort ? `Último: ${lastShort}` : undefined)}>
             {statusMsg || (lastShort ? <>Último: <b className="text-white">{lastShort}</b></> : "Nenhum lançamento ainda.")}
           </span>
           {phase === "verifying" && pending && (
@@ -1961,8 +1961,9 @@ export default function ScoreModal({
           {replay.status === "saved" && replay.lastClipId && !replayClip && (
             <button type="button" onClick={() => { const c = replay.clips.find((x) => x.id === replay.lastClipId); if (c) setReplayClip(c); }} className={`${btn} bg-brand-yellow text-black`}>▶ Rever lance</button>
           )}
-          {!recNow && !pausedNow && <TorchButton cam={cam} />}
-          {!recNow && <button type="button" onClick={() => setRecsOpen(true)} className={`${btn} border border-line text-gray-200`}>🎞 Vídeos{replay.clips.length ? ` (${replay.clips.length})` : ""}</button>}
+          {/* secondary: leave the bar when it is narrow (also in Ajustes) */}
+          {!recNow && !pausedNow && <TorchButton cam={cam} className="lbl-cam-sec" />}
+          {!recNow && <button type="button" onClick={() => setRecsOpen(true)} className={`lbl-cam-sec ${btn} border border-line text-gray-200`}>🎞 Vídeos{replay.clips.length ? ` (${replay.clips.length})` : ""}</button>}
         </div>
       </nav>
 
@@ -1971,9 +1972,9 @@ export default function ScoreModal({
           {!judgeOnly && revealScoring && state && !state.matchFinished && (
             <button type="button" onClick={startBattle} disabled={starting || !!pending} className={`${btn} border border-blue-500/50 text-blue-200`}>{starting ? "Enviando…" : "🔄 Recontagem"}</button>
           )}
-          <button type="button" onClick={undoPoint} disabled={!lastLaunch || !!pending || undoBusy || !!state?.matchFinished} aria-label={lastShort ? `Desfazer último lançamento: ${lastShort}` : "Desfazer último lançamento"} className={`${btn} border border-line text-gray-100 leading-tight text-left`}>
+          <button type="button" onClick={undoPoint} disabled={!lastLaunch || !!pending || undoBusy || !!state?.matchFinished} aria-label={lastShort ? `Desfazer último lançamento: ${lastShort}` : "Desfazer último lançamento"} title={lastShort ? `Desfazer: ${lastShort}` : undefined} className={`${btn} border border-line text-gray-100 leading-tight text-left min-w-0`}>
             <span className="block font-bold">{undoBusy ? "Desfazendo…" : "↩ Desfazer"}</span>
-            {lastShort && <span className="block text-[11px] text-gray-300 max-w-[11rem] truncate">{lastShort}</span>}
+            {lastShort && <span className="block text-[11px] text-gray-300 max-w-[13rem] truncate">{lastShort}</span>}
           </button>
         </div>
       </div>

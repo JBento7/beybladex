@@ -104,57 +104,110 @@ button:disabled, [aria-disabled="true"] { cursor: not-allowed; }
   body:has([data-app-shell]) { padding-bottom: calc(var(--bottom-nav-h) + env(safe-area-inset-bottom) + 16px); }
 }
 
-/* ── "Modo câmera" do placar (docs/MODO-CAMERA.md) ──
-   Landscape: header / player | camera | player / status | actions | undo.
-   Grid with flexible tracks (no rigid %), safe areas, 100dvh with fallback. */
+/* ── "Modo câmera" do placar (docs/MODO-CAMERA.md, docs/VAR-PAISAGEM.md) ──
+   Landscape: compact header / player | camera | player / one-row bar
+   (last launch | actions | undo). Flexible grid: sides ≈ 20 %, centre takes
+   the rest; min-width/min-height 0 so nothing overflows. */
 .lbl-cam {
   height: 100vh;
   height: 100dvh;
   width: 100%;
   display: grid;
-  gap: 8px;
-  padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
-  grid-template-columns: minmax(150px, 1fr) minmax(0, 3fr) minmax(150px, 1fr);
+  gap: 6px;
+  padding: max(6px, env(safe-area-inset-top)) max(6px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
+  grid-template-columns: minmax(150px, 20%) minmax(0, 1fr) minmax(150px, 20%);
   grid-template-rows: auto minmax(0, 1fr) auto;
   grid-template-areas: "head head head" "left center right" "status actions undo";
   background: #0B0F14;
 }
-.lbl-cam-head { grid-area: head; }
-.lbl-cam-left { grid-area: left; min-height: 0; }
-.lbl-cam-right { grid-area: right; min-height: 0; }
-.lbl-cam-center { grid-area: center; min-height: 0; position: relative; }
+@media (min-height: 560px) { .lbl-cam { gap: 8px; } }
+/* compaction step 1 (short windows): tighter outer margins and gaps */
+@media (orientation: landscape) and (max-height: 430px) {
+  .lbl-cam { gap: 4px; padding: max(4px, env(safe-area-inset-top)) max(6px, env(safe-area-inset-right)) max(4px, env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left)); }
+}
+.lbl-cam-head { grid-area: head; min-width: 0; min-height: 44px; }
+.lbl-cam-left { grid-area: left; min-height: 0; min-width: 0; }
+.lbl-cam-right { grid-area: right; min-height: 0; min-width: 0; }
+.lbl-cam-center { grid-area: center; min-height: 0; min-width: 0; position: relative; }
 .lbl-cam-status { grid-area: status; min-width: 0; }
-.lbl-cam-actions { grid-area: actions; min-width: 0; }
+.lbl-cam-actions { grid-area: actions; min-width: 0; container: bar / inline-size; }
 .lbl-cam-undo { grid-area: undo; min-width: 0; }
 .lbl-cam-portrait-hint { display: none; }
-/* Landscape: each player column fills its cell and scrolls inside (last resort). */
+/* Landscape: each player column fills its cell. */
 .lbl-cam-left > .lbl-cam-col, .lbl-cam-right > .lbl-cam-col { height: 100%; }
-/* Short landscape (phone lying down): tighter, finishes in a 2×2 grid. */
-@media (orientation: landscape) and (max-height: 520px) {
-  .lbl-cam { gap: 6px; padding: max(6px, env(safe-area-inset-top)) max(6px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left)); }
-  .lbl-cam-btns { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .lbl-cam-btns > * { min-width: 0; }
-  .lbl-cam-dot { display: none; }
-  /* each finish: name · value on ONE line, what it means on one line (ellipsis) */
-  .lbl-cam-btns > button { flex-direction: column; justify-content: center; align-items: center !important; text-align: center !important; gap: 0; padding: 2px 2px; }
-  .lbl-cam-btns > button > span { line-height: 1.1; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .lbl-cam-btns > button > span:first-child { font-size: 13px !important; letter-spacing: -0.02em; justify-content: center; gap: 3px; }
-  .lbl-cam-btns > button > span:last-child { font-size: 10.5px !important; }
-  .lbl-cam-miss > button > span:last-child { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  /* one line with ellipsis (tap shows the full name) */
-  .lbl-cam-name { display: block !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .lbl-cam-name[aria-expanded="true"] { white-space: normal; }
-  .lbl-cam-pts { font-size: clamp(30px, 10vh, 44px) !important; }
-  .lbl-cam-miss { grid-column: 1 / -1; margin-top: 0; }
+/* One-row bottom bar (≈ 48 px): actions never wrap; secondary ones go to
+   "Ajustes" when the bar is narrow (Vídeos and Lanterna are there too). */
+.lbl-cam-status > div, .lbl-cam-actions > div, .lbl-cam-undo > div { padding-top: 1px !important; padding-bottom: 1px !important; }
+.lbl-cam-actions > div, .lbl-cam-undo > div { flex-wrap: nowrap !important; overflow-x: auto; }
+.lbl-cam-actions button, .lbl-cam-undo button { flex-shrink: 0; }
+@container bar (max-width: 460px) { .lbl-cam-sec { display: none !important; } }
+
+/* Player column — the same blocks in every layout. Finishes are ALWAYS one
+   column (Spin, Over, Burst, Xtreme, then Misslaunch apart). */
+/* identification: name / points + side·sets / goal (grid, mirrored on the right) */
+.lbl-cam-id {
+  padding: 4px 8px 4px; display: grid; column-gap: 8px; align-items: end;
+  grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "name name" "pts meta" "goal goal";
 }
-/* Very short landscape (browser bars kept in landscape, e.g. ~300 px): the
-   last-action cell gives its room to the action bar, which scrolls sideways
-   instead of wrapping into a second row; touch targets stay 44 px. */
-@media (orientation: landscape) and (max-height: 380px) {
-  .lbl-cam { grid-template-areas: "head head head" "left center right" "actions actions undo"; gap: 4px; }
-  .lbl-cam-status { display: none; }
-  .lbl-cam-actions > div { flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start; }
-  .lbl-cam-actions button { flex-shrink: 0; }
+.lbl-cam-id--r { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name name" "meta pts" "goal goal"; }
+.lbl-cam-id > .lbl-cam-name { grid-area: name; }
+.lbl-cam-id > .lbl-cam-pts { grid-area: pts; }
+.lbl-cam-id > .lbl-cam-meta { grid-area: meta; padding-bottom: 2px; }
+.lbl-cam-id > .lbl-cam-goal { grid-area: goal; }
+.lbl-cam-meta > span { display: block; }
+.lbl-cam-name {
+  font-size: 1rem; font-weight: 800; line-height: 1.15;
+  min-height: max(44px, 2.3em); /* two lines reserved on both sides: buttons line up */
+}
+.lbl-cam-nametext { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.lbl-cam-side { font-size: 0.72rem; font-weight: 900; letter-spacing: 0.12em; }
+.lbl-cam-pts { font-size: 52px; line-height: 0.9; }
+.lbl-cam-sets, .lbl-cam-goal { font-size: 0.78rem; }
+.lbl-cam-goalshort { display: none; }
+.lbl-cam-btns { gap: 6px; padding: 0 8px 6px; }
+.lbl-cam-fin { flex: 0 0 auto; min-height: 52px; padding-top: 3px; padding-bottom: 3px; }
+.lbl-cam-label { font-size: 1.02rem; }
+.lbl-cam-hint, .lbl-miss-full, .lbl-miss-short { font-size: 0.72rem; }
+.lbl-miss-short { display: none; }
+.lbl-cam-miss { margin-top: 2px; padding-top: 6px; border-top: 1px dashed #2A3442; }
+
+/* VAR paisagem: compaction by the COLUMN's own height (lib/camDensity — keep
+   the thresholds in sync). Never a 2×2 grid, never a cut finish name, never
+   scale(); below level 3 only the buttons area scrolls. */
+@media (orientation: landscape) and (min-width: 561px) {
+  .lbl-cam:not(.lbl-cam--retrato) .lbl-cam-col { container: pcol / size; }
+}
+@container pcol (max-height: 440px) {
+  .lbl-cam-btns { gap: 4px; padding-bottom: 4px; }
+  .lbl-cam-fin { min-height: 48px; }
+  .lbl-cam-pts { font-size: 44px; }
+  .lbl-cam-id { padding-top: 2px; padding-bottom: 2px; }
+}
+@container pcol (max-height: 380px) {
+  .lbl-cam-fin { min-height: 44px; padding-top: 1px; padding-bottom: 1px; }
+  .lbl-cam-hint, .lbl-miss-full, .lbl-cam-goal, .lbl-cam-blocked { display: none; }
+  .lbl-miss-short, .lbl-cam-goalshort { display: inline; }
+  .lbl-miss-short { display: block; }
+  .lbl-cam-pts { font-size: 38px; }
+  .lbl-cam-miss { padding-top: 4px; }
+}
+@container pcol (max-height: 320px) {
+  /* name and points share one row; side · sets on a small row below */
+  .lbl-cam-id { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name pts" "meta meta"; align-items: center; padding-top: 2px; padding-bottom: 2px; }
+  .lbl-cam-id--r { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "pts name" "meta meta"; }
+  .lbl-cam-name { min-height: 44px; }
+  .lbl-cam-nametext { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+  .lbl-cam-meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lbl-cam-meta > span { display: inline; }
+  .lbl-cam-side { letter-spacing: 0.04em; }
+  .lbl-cam-setsword { display: none; }
+  .lbl-cam-meta > .lbl-cam-side::after { content: " · "; color: #9CA3AF; }
+  .lbl-cam-pts { font-size: 36px; }
+  .lbl-cam-label { font-size: 0.95rem; }
+  .lbl-cam-meta { line-height: 1.1; font-size: 0.72rem; }
+  .lbl-cam-id { border-top-width: 3px !important; }
+  .lbl-cam-btns { gap: 2px; padding-bottom: 0; }
+  .lbl-cam-miss { margin-top: 0; padding-top: 2px; }
 }
 /* Portrait, or too narrow for three usable columns: camera on top, players below. */
 @media (orientation: portrait), (max-width: 560px) {
