@@ -267,6 +267,28 @@ async function getHandler(req: NextRequest) {
   const comboOf = (b: { blade?: string | null; ratchet?: string | null; bit?: string | null } | null) =>
     b ? [b.blade, b.ratchet, b.bit].filter(Boolean).join(" ") || null : null;
   const beySelect = { id: true, name: true, beyLine: true, blade: true, ratchet: true, bit: true, lockChip: true, metalBlade: true, assistBlade: true, overBlade: true } as const;
+  type ScreenBey = { id: string; name: string; beyLine: string | null; blade: string | null; ratchet: string | null; bit: string | null; lockChip: string | null; metalBlade: string | null; assistBlade: string | null; overBlade: string | null };
+  // The telão shows the composition REGISTERED for this tournament (the copy in
+  // TournamentParticipant.deckSnapshot, docs/DECKS.md) — a later profile edit
+  // never changes it. Legacy registrations without a copy read the live record.
+  let regSnap: Map<string, ScreenBey> | null = null;
+  async function registeredCopies(): Promise<Map<string, ScreenBey>> {
+    if (regSnap) return regSnap;
+    const rows = await prisma.tournamentParticipant.findMany({
+      where: { tournamentId: match.tournamentId, userId: { in: [match.player1Id, match.player2Id] } },
+      select: { deckSnapshot: true },
+    });
+    regSnap = new Map();
+    for (const r of rows) for (const b of (Array.isArray(r.deckSnapshot) ? r.deckSnapshot : []) as ScreenBey[]) if (b?.id) regSnap.set(b.id, b);
+    return regSnap;
+  }
+  async function beysById(ids: string[]): Promise<ScreenBey[]> {
+    const snap = await registeredCopies();
+    const fromSnap = ids.map((id) => snap.get(id)).filter((b): b is ScreenBey => !!b);
+    const missing = ids.filter((id) => !snap.has(id));
+    const live = missing.length ? await prisma.beyblade.findMany({ where: { id: { in: missing } }, select: beySelect }) : [];
+    return [...fromSnap, ...live];
+  }
 
   // (A) 3on3/solo: active beyblade name + combo + blade photo for the current battle.
   async function resolveBeys() {
@@ -282,9 +304,7 @@ async function getHandler(req: NextRequest) {
           where: { matchId: match.id, setNumber: currentSetNum, cycleIndex },
         });
         const beyIds = orders.flatMap((o) => [o.bey1Id, o.bey2Id, o.bey3Id]);
-        const beys = beyIds.length
-          ? await prisma.beyblade.findMany({ where: { id: { in: beyIds } }, select: beySelect })
-          : [];
+        const beys = beyIds.length ? await beysById(beyIds) : [];
         const beyOf = (id: string) => beys.find((b) => b.id === id) ?? null;
         const o1 = orders.find((o) => o.userId === match.player1Id);
         const o2 = orders.find((o) => o.userId === match.player2Id);
@@ -322,7 +342,7 @@ async function getHandler(req: NextRequest) {
           // the player's first registered bey.
           const chosenId = latestBeyId(userId) || registeredBeyId(userId);
           if (chosenId) {
-            const b = await prisma.beyblade.findUnique({ where: { id: chosenId }, select: beySelect });
+            const [b] = await beysById([chosenId]);
             if (b) return b;
           }
           return prisma.beyblade.findFirst({
@@ -440,7 +460,7 @@ async function getHandler(req: NextRequest) {
       });
       if (!order) return [];
       const ids = [order.bey1Id, order.bey2Id, order.bey3Id];
-      const beys = await prisma.beyblade.findMany({ where: { id: { in: ids } }, select: beySelect });
+      const beys = await beysById(ids);
       return Promise.all(ids.map(async (id) => {
         const b = beys.find((x) => x.id === id) ?? null;
         const [img, pieces] = await Promise.all([bladeImage(mainBladeName(b)), beyPieces(b)]);

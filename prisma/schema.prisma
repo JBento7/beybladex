@@ -136,6 +136,10 @@ model User {
   featuredBey1   String?
   featuredBey2   String?
   featuredBey3   String?
+  /// Deck destaque (docs/DECKS.md): one of the saved decks, at most one per player.
+  featuredDeckId String?    @unique
+  featuredDeck   SavedDeck? @relation("FeaturedDeck", fields: [featuredDeckId], references: [id], onDelete: SetNull)
+  decks          SavedDeck[] @relation("UserDecks")
   createdAt      DateTime @default(now())
 
   organizedTournaments Tournament[]            @relation("OrganizerTournaments")
@@ -285,6 +289,11 @@ model TournamentParticipant {
   // with the original id for stats). Later profile edits don't change it.
   deckSnapshot      Json?
   deckSnapshotAt    DateTime?
+  /// Where the registered composition came from (docs/DECKS.md): "SAVED" (a
+  /// saved deck, id + version below), "MANUAL", "ADMIN"; null = legacy row.
+  deckSource        String?
+  deckSourceId      String?
+  deckSourceVersion Int?
   hasPaid           Boolean   @default(false)
   beybladeInspected Boolean   @default(false)
   approved          Boolean   @default(true) // paid tournaments start false (awaiting admin approval)
@@ -490,6 +499,7 @@ model Beyblade {
   user         User                  @relation(fields: [userId], references: [id])
   matchPoints  MatchPoint[]
   matchRecords BeybladeMatchRecord[]
+  deckItems    SavedDeckItem[]
 
   @@index([userId]) // profile/dashboard/community previews (EXPLAIN: seq scan 2.5 ms → 0.17 ms at 12k rows)
 }
@@ -776,4 +786,43 @@ model TournamentImage {
 
   @@index([tournamentId, position])
   @@index([imageId])
+}
+
+/// Saved deck of a player (docs/DECKS.md). Private except the one marked as
+/// featured. Editing it never changes a tournament registration (which keeps
+/// its own copy in TournamentParticipant.deckSnapshot).
+model SavedDeck {
+  id        String   @id @default(cuid())
+  userId    String
+  name      String
+  /// Tournament.deckType value (lib/deckFormat): SOLO | THREE_ON_THREE | THREE_ON_THREE_PLUS_ONE
+  format    String
+  /// Bumped on every change: a registration confirms the version it previewed.
+  version   Int      @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  user       User            @relation("UserDecks", fields: [userId], references: [id], onDelete: Cascade)
+  items      SavedDeckItem[]
+  featuredBy User[]          @relation("FeaturedDeck")
+
+  @@index([userId, updatedAt])
+}
+
+model SavedDeckItem {
+  id         String  @id @default(cuid())
+  deckId     String
+  /// null = the Beyblade was deleted (the deck then needs review; never replaced).
+  beybladeId String?
+  /// Beyblade name when it was put in the deck (shown if it is deleted later).
+  label      String
+  position   Int
+  /// "MAIN" | "RESERVE"
+  role       String  @default("MAIN")
+
+  deck     SavedDeck @relation(fields: [deckId], references: [id], onDelete: Cascade)
+  beyblade Beyblade? @relation(fields: [beybladeId], references: [id], onDelete: SetNull)
+
+  @@unique([deckId, beybladeId])
+  @@index([beybladeId])
 }

@@ -27,6 +27,7 @@ export default async function CertificatesPage(props: { params: Promise<{ id: st
           beyblade1: true,
           beyblade2: true,
           beyblade3: true,
+          deckSnapshot: true,
           user: {
             select: {
               id: true,
@@ -53,7 +54,13 @@ export default async function CertificatesPage(props: { params: Promise<{ id: st
         select: { id: true, name: true, blade: true, ratchet: true, bit: true },
       })
     : [];
-  const beybladeMap = Object.fromEntries(beyblades.map((b) => [b.id, b]));
+  const beybladeMap: Record<string, { id: string; name: string; blade: string | null; ratchet: string | null; bit: string | null }> = Object.fromEntries(beyblades.map((b) => [b.id, b]));
+  // the composition registered for THIS tournament wins over today's profile (docs/DECKS.md)
+  for (const p of tournament.participants) {
+    for (const b of (Array.isArray(p.deckSnapshot) ? p.deckSnapshot : []) as { id?: string; name?: string; blade?: string | null; ratchet?: string | null; bit?: string | null }[]) {
+      if (b?.id) beybladeMap[b.id] = { id: b.id, name: b.name ?? "", blade: b.blade ?? null, ratchet: b.ratchet ?? null, bit: b.bit ?? null };
+    }
+  }
 
   const placements = tournament.participants.map((p) => ({
     placement: p.placement!,

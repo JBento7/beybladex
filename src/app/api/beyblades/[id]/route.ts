@@ -52,7 +52,9 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
     await ensureBeyParts(beyLine, { blade, ratchet, bit, lockChip, metalBlade, assistBlade, overBlade });
   }
 
-  return NextResponse.json(updated);
+  // Saved decks follow the Beyblade (same record); registrations keep their copy (docs/DECKS.md).
+  const decksAffected = await prisma.savedDeckItem.count({ where: { beybladeId: params.id } }).catch(() => 0);
+  return NextResponse.json({ ...updated, decksAffected });
 }
 
 export async function DELETE(_req: NextRequest, props: { params: Promise<{ id: string }> }) {
@@ -90,7 +92,10 @@ export async function DELETE(_req: NextRequest, props: { params: Promise<{ id: s
     );
   }
 
+  // Saved decks that used it keep a placeholder (name) and show "Precisa de revisão":
+  // nothing is replaced automatically, and past tournaments keep their copy.
+  const decksAffected = await prisma.savedDeckItem.count({ where: { beybladeId: params.id } }).catch(() => 0);
   await prisma.beyblade.delete({ where: { id: params.id } });
 
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({ ok: true, decksAffected });
 }

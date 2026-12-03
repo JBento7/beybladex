@@ -19,6 +19,7 @@ export async function claimRegistrationSpot(
   data: {
     beyblade1: string | null; beyblade2: string | null; beyblade3: string | null; approved: boolean;
     beyblade4?: string | null; deckSnapshot?: Prisma.InputJsonValue; deckSnapshotAt?: Date | null;
+    deckSource?: string | null; deckSourceId?: string | null; deckSourceVersion?: number | null;
   },
   now?: number
 ): Promise<JoinResult> {

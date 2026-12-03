@@ -11,6 +11,7 @@ import BeybladeManager from "./BeybladeManager";
 import AvatarUpload from "./AvatarUpload";
 import ProfileEditor from "./ProfileEditor";
 import MyDeckSection from "./MyDeckSection";
+import SavedDecksManager from "./SavedDecksManager";
 import ProfileBeybladeStats, { type BeybladeWithRecords } from "./ProfileBeybladeStats";
 import type { RecordRow } from "@/app/beyblade/[id]/BeybladeStatsClient";
 import type { Metadata } from "next";
@@ -272,6 +273,11 @@ export default async function ProfilePage(props: { searchParams?: Promise<{ volt
         {/* Deck (beyblades registered in tournaments) */}
         <div className="mt-6">
           <MyDeckSection userId={userId} />
+        </div>
+
+        {/* Saved decks (docs/DECKS.md) */}
+        <div className="mt-6">
+          <SavedDecksManager />
         </div>
 
         {/* Combo Manager */}

@@ -16,10 +16,20 @@ export type DeckColumns = {
   deckSnapshot: Prisma.InputJsonValue; deckSnapshotAt: Date | null;
 };
 
-export function deckColumns(beys: DeckBey[]): DeckColumns {
+/** Where a registered composition came from (docs/DECKS.md). */
+export type DeckSourceCols = { deckSource: "SAVED" | "MANUAL" | "ADMIN"; deckSourceId: string | null; deckSourceVersion: number | null };
+export const MANUAL_SOURCE: DeckSourceCols = { deckSource: "MANUAL", deckSourceId: null, deckSourceVersion: null };
+export const ADMIN_SOURCE: DeckSourceCols = { deckSource: "ADMIN", deckSourceId: null, deckSourceVersion: null };
+
+/**
+ * Columns of a registration: ids in order AND a copy of each Beyblade as
+ * registered (parts, line, name — what judging, inspection, deck order, the
+ * Arena screen and stats read). `roles` marks the saved deck's reserve.
+ */
+export function deckColumns(beys: DeckBey[], roles?: ("MAIN" | "RESERVE")[]): DeckColumns {
   return {
     beyblade1: beys[0]?.id ?? null, beyblade2: beys[1]?.id ?? null, beyblade3: beys[2]?.id ?? null, beyblade4: beys[3]?.id ?? null,
-    deckSnapshot: beys.map(snapshotOf) as unknown as Prisma.InputJsonValue,
+    deckSnapshot: beys.map((b, i) => ({ ...snapshotOf(b), ...(roles?.[i] ? { role: roles[i] } : {}) })) as unknown as Prisma.InputJsonValue,
     deckSnapshotAt: new Date(),
   };
 }

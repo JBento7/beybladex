@@ -190,3 +190,74 @@ export function registeredIds(p: { beyblade1?: string | null; beyblade2?: string
 export function registrationComplete(t: string | null | undefined, p: { beyblade1?: string | null; beyblade2?: string | null; beyblade3?: string | null; beyblade4?: string | null }): boolean {
   return registeredIds(p).length === registeredDeckSize(t);
 }
+
+// ── Saved decks (docs/DECKS.md) ─────────────────────────────────────────────
+// A saved deck is STRUCTURALLY valid (right count for its format, distinct
+// Beyblades, one reserve in 3on3 + 1). Whether it fits a given tournament is
+// a separate check (deckCompatibility) that reuses the registration rule
+// above — no extra restriction is invented here. Saved order is only for
+// organization: it is not the battle order required during judging.
+
+export const DECK_NAME_MAX = 40;
+export type DeckRole = "MAIN" | "RESERVE";
+export type SavedItemInput = { beybladeId: string | null; role: DeckRole };
+export type SavedItem = SavedItemInput & { label: string; position: number; bey?: DeckBey | null };
+
+export function normalizeDeckName(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const s = v.replace(/\s+/g, " ").trim();
+  return s.length >= 1 && s.length <= DECK_NAME_MAX ? s : null;
+}
+
+/** Main / reserve counts each format needs. */
+export function deckSlots(format: string | null | undefined): { main: number; reserve: number } {
+  return format === "THREE_ON_THREE_PLUS_ONE" ? { main: 3, reserve: 1 } : format === "THREE_ON_THREE" ? { main: 3, reserve: 0 } : { main: 1, reserve: 0 };
+}
+
+/** Structure of a deck being saved (the server also checks ownership). */
+export function validateDeckStructure(format: unknown, items: SavedItemInput[]): DeckCheck {
+  const f = parseDeckType(format);
+  if (!f) return { ok: false, error: "Formato de deck inválido." };
+  const { main, reserve } = deckSlots(f);
+  const ids = items.map((i) => i.beybladeId);
+  if (ids.some((id) => !id)) return { ok: false, error: "Escolha um Beyblade cadastrado para cada posição." };
+  if (new Set(ids).size !== ids.length) return { ok: false, error: "O mesmo Beyblade não pode aparecer duas vezes no deck." };
+  const nMain = items.filter((i) => i.role === "MAIN").length;
+  const nRes = items.filter((i) => i.role === "RESERVE").length;
+  if (nMain !== main || nRes !== reserve) {
+    return { ok: false, error: reserve ? `${DECK_LABEL_FULL[f]}: escolha ${main} principais e ${reserve} reserva.` : `${DECK_LABEL_FULL[f]}: escolha ${main} Beyblade${main > 1 ? "s" : ""}.` };
+  }
+  return { ok: true };
+}
+
+/** Saved items in registration order: mains by position, then the reserve. */
+export function registrationOrder<T extends { role: DeckRole; position: number }>(items: T[]): T[] {
+  return [...items].sort((a, b) => (a.role === b.role ? a.position - b.position : a.role === "MAIN" ? -1 : 1));
+}
+
+export type DeckStatus = { ready: true } | { ready: false; issue: string };
+/** "Pronto para usar" or "Precisa de revisão" (a deleted Beyblade, a wrong count…). */
+export function savedDeckStatus(format: string, items: SavedItem[]): DeckStatus {
+  const missing = items.filter((i) => !i.beybladeId || i.bey === null);
+  if (missing.length) return { ready: false, issue: `Precisa de revisão: ${missing.map((m) => m.label).join(", ")} foi excluído do seu cadastro.` };
+  const s = validateDeckStructure(format, items);
+  return s.ok ? { ready: true } : { ready: false, issue: `Precisa de revisão: ${s.error}` };
+}
+
+/** Can this saved deck be used for this tournament? Never converts formats. */
+export function deckCompatibility(deck: { format: string; items: SavedItem[] }, t: { deckType: string | null | undefined; official: boolean }): DeckCheck {
+  const st = savedDeckStatus(deck.format, deck.items);
+  if (!st.ready) return { ok: false, error: deck.items.some((i) => !i.beybladeId || i.bey === null) ? "Este deck possui um Beyblade que precisa ser revisado." : st.issue };
+  const need = parseDeckType(t.deckType) ?? "SOLO";
+  if (deck.format !== need) return { ok: false, error: `Este torneio exige ${DECK_LABEL_FULL[need]}.` };
+  return checkRegisteredDeck(need, registrationOrder(deck.items).map((i) => i.bey as DeckBey), t.official);
+}
+
+/** Changes whenever the deck OR any Beyblade in it changes (version + parts): the
+ *  registration confirms exactly what was previewed. */
+export function deckFingerprint(version: number, items: SavedItem[]): string {
+  const src = JSON.stringify([version, registrationOrder(items).map((i) => [i.role, i.bey ? snapshotOf(i.bey) : null])]);
+  let h = 5381;
+  for (let k = 0; k < src.length; k++) h = ((h << 5) + h + src.charCodeAt(k)) | 0;
+  return `${version}-${(h >>> 0).toString(36)}`;
+}

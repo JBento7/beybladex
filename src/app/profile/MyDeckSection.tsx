@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
-import MyDeckEditor from "./MyDeckEditor";
+import { ensureLegacyFeatured } from "@/lib/savedDecks";
+import { registrationOrder } from "@/lib/deckFormat";
 import { LineBadge } from "@/components/LineBadge";
 import { lookupPartWeight } from "@/lib/partWeights";
 
@@ -259,11 +260,13 @@ export default async function MyDeckSection({
   featuredOnly?: boolean;
   title?: string;
 }) {
-  // Fetch user's featured deck + all their beyblades (for editor)
+  // Featured deck = one of the saved decks (docs/DECKS.md). The old featured
+  // columns are moved to a saved deck the first time (idempotent).
+  await ensureLegacyFeatured(userId).catch(() => undefined);
   const [userRecord, allUserBeyblades] = await Promise.all([
     prisma.user.findUnique({
       where: { id: userId },
-      select: { featuredBey1: true, featuredBey2: true, featuredBey3: true },
+      select: { featuredBey1: true, featuredBey2: true, featuredBey3: true, featuredDeck: { select: { name: true, items: { select: { beybladeId: true, role: true, position: true } } } } },
     }),
     prisma.beyblade.findMany({
       where: { userId },
@@ -273,7 +276,11 @@ export default async function MyDeckSection({
   ]);
 
   // Determine source: featured deck or tournament fallback
-  const featuredIds = [userRecord?.featuredBey1, userRecord?.featuredBey2, userRecord?.featuredBey3].filter(Boolean) as string[];
+  const fd = userRecord?.featuredDeck ?? null;
+  const featuredIds = fd
+    ? (registrationOrder(fd.items.map((i) => ({ ...i, role: (i.role === "RESERVE" ? "RESERVE" : "MAIN") as "MAIN" | "RESERVE" }))).map((i) => i.beybladeId).filter(Boolean) as string[])
+    : ([userRecord?.featuredBey1, userRecord?.featuredBey2, userRecord?.featuredBey3].filter(Boolean) as string[]);
+  const reserveId = fd?.items.find((i) => i.role === "RESERVE")?.beybladeId ?? null;
   let bIds: string[];
   let deckSource: { type: "featured" } | { type: "tournament"; name: string; status: string } | null = null;
 
@@ -298,9 +305,9 @@ export default async function MyDeckSection({
       <div className="bg-card border border-line rounded-xl p-6">
         <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
           <h2 className="text-lg font-bold text-white">{title}</h2>
-          {!readOnly && <MyDeckEditor allBeyblades={allUserBeyblades} currentIds={[]} isFeatured={false} />}
+          {!readOnly && <a href="#meus-decks" className="min-h-[44px] inline-flex items-center px-4 rounded-lg border border-line text-sm font-bold text-gray-200 hover:bg-white/5">Escolher destaque em Meus decks</a>}
         </div>
-        <p className="text-sm text-gray-500 text-center py-4">Nenhum torneio com combo registrado ainda.</p>
+        <p className="text-sm text-gray-500 text-center py-4">Nenhum deck destaque nem torneio com combo registrado ainda.</p>
       </div>
     );
 
@@ -438,17 +445,19 @@ export default async function MyDeckSection({
           )}
         </div>
         {!readOnly && (
-          <MyDeckEditor
-            allBeyblades={allUserBeyblades}
-            currentIds={isFeatured ? featuredIds : []}
-            isFeatured={isFeatured}
-          />
+          <a href="#meus-decks" className="min-h-[44px] inline-flex items-center px-4 rounded-lg border border-line text-sm font-bold text-gray-200 hover:bg-white/5">
+            {isFeatured ? "Trocar destaque em Meus decks" : "Escolher destaque em Meus decks"}
+          </a>
         )}
       </div>
+      {isFeatured && fd?.name && <p className="-mt-3 mb-4 text-sm text-gray-400">{fd.name}</p>}
 
       <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
         {deckBeys.map((bey, i) => (
-          <BeyCard key={bey.id} bey={bey} slot={i} />
+          <div key={bey.id} className="relative">
+            {bey.id === reserveId && <span className="absolute -top-2 right-3 z-10 text-[10px] font-black bg-[#38BDF8] text-black px-2 py-0.5 rounded-full tracking-wider">RESERVA</span>}
+            <BeyCard bey={bey} slot={i} />
+          </div>
         ))}
       </div>
     </div>

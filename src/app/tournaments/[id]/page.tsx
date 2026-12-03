@@ -1673,6 +1673,28 @@ export default async function TournamentDetailPage(
           <EditBeybladesButton tournamentId={tournament.id} deckType={tournament.deckType} currentBeybladeIds={currentBeybladeIds} />
         </div>
       )}
+      {/* What was registered for THIS tournament: the copy in the registration
+          (docs/DECKS.md), not today's profile or saved deck. */}
+      {myParticipant && registeredIds(myParticipant).length > 0 && (() => {
+        const snap = (Array.isArray(myParticipant.deckSnapshot) ? myParticipant.deckSnapshot : []) as (BeybladeInfo & { role?: string; beyLine?: string | null })[];
+        const regs = registeredIds(myParticipant).map((id) => snap.find((b) => b.id === id) ?? null);
+        const src = (myParticipant as { deckSource?: string | null }).deckSource;
+        return (
+          <div className="mt-3 rounded-lg border border-line bg-field px-3 py-2">
+            <h4 className="text-sm font-bold text-white">Composição registrada</h4>
+            <p className="text-[11px] text-gray-400 mb-1">{src === "SAVED" ? "A partir de um deck salvo. " : src === "MANUAL" ? "Escolhida na inscrição. " : src === "ADMIN" ? "Definida pela organização. " : ""}Alterações no perfil não mudam esta inscrição.</p>
+            <ul className="grid gap-1">
+              {regs.map((b, i) => (
+                <li key={b?.id ?? i} className="text-sm text-gray-200 break-words">
+                  <b className="text-white">{b?.name ?? "Beyblade (registro antigo)"}</b>
+                  {b && <span className="text-gray-400"> — {[b.blade, b.ratchet, b.bit].filter(Boolean).join(" / ")}</span>}
+                  {b?.role === "RESERVE" && <span className="ml-1 text-[10px] font-black px-1.5 py-0.5 rounded bg-[#38BDF8] text-black">RESERVA</span>}
+                </li>
+              ))}
+            </ul>
+          </div>
+        );
+      })()}
     </section>
   );
 

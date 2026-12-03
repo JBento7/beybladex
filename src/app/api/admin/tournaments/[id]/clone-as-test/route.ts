@@ -30,7 +30,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
       include: {
         participants: {
           where: { approved: { not: false } },
-          select: { userId: true, beyblade1: true, beyblade2: true, beyblade3: true, beyblade4: true, deckSnapshot: true, deckSnapshotAt: true },
+          select: { userId: true, beyblade1: true, beyblade2: true, beyblade3: true, beyblade4: true, deckSnapshot: true, deckSnapshotAt: true, deckSource: true, deckSourceId: true, deckSourceVersion: true },
         },
         judges: { select: { userId: true } },
       },
@@ -91,6 +91,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
         beyblade4: p.beyblade4,
         deckSnapshot: p.deckSnapshot ?? undefined,
         deckSnapshotAt: p.deckSnapshotAt,
+        deckSource: p.deckSource, deckSourceId: p.deckSourceId, deckSourceVersion: p.deckSourceVersion,
         approved: true,
       })),
       skipDuplicates: true,

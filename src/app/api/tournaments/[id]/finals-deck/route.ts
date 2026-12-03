@@ -1,4 +1,6 @@
 export const dynamic = "force-dynamic";
+import { DECK_BEY_SELECT, deckColumns } from "@/lib/deckRegistration";
+import type { DeckBey } from "@/lib/deckFormat";
 import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
@@ -28,7 +30,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
 
   const participant = await prisma.tournamentParticipant.findUnique({
     where: { tournamentId_userId: { tournamentId: params.id, userId } },
-    select: { id: true, beyblade1: true, beyblade2: true, beyblade3: true, finalsSwapUsed: true },
+    select: { id: true, beyblade1: true, beyblade2: true, beyblade3: true, finalsSwapUsed: true, deckSnapshot: true },
   });
   if (!participant) return NextResponse.json({ error: "Você não está inscrito neste torneio." }, { status: 403 });
   if (participant.finalsSwapUsed) return NextResponse.json({ error: "Você já usou a troca de combo das finais." }, { status: 400 });
@@ -68,9 +70,15 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
     }
   }
 
+  // The registered copy follows the swap: the 2 kept Beyblades keep their copy
+  // AS REGISTERED (a later profile edit doesn't leak in); only the new one is read now.
+  const oldSnap = (Array.isArray(participant.deckSnapshot) ? participant.deckSnapshot : []) as DeckBey[];
+  const fresh = await prisma.beyblade.findMany({ where: { id: { in: beybladeIds } }, select: DECK_BEY_SELECT });
+  const ordered = beybladeIds.map((id) => oldSnap.find((b) => b?.id === id) ?? (fresh.find((b) => b.id === id) as DeckBey));
+  const cols = deckColumns(ordered);
   await prisma.tournamentParticipant.update({
     where: { id: participant.id },
-    data: { beyblade1: beybladeIds[0], beyblade2: beybladeIds[1], beyblade3: beybladeIds[2], finalsSwapUsed: true },
+    data: { beyblade1: beybladeIds[0], beyblade2: beybladeIds[1], beyblade3: beybladeIds[2], deckSnapshot: cols.deckSnapshot, deckSnapshotAt: cols.deckSnapshotAt, finalsSwapUsed: true },
   });
 
   return NextResponse.json({ ok: true });

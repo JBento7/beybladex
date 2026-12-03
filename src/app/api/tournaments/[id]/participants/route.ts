@@ -6,7 +6,8 @@ import { denyOutsideCommunity } from "@/lib/communityScope";
 import { prisma } from "@/lib/prisma";
 import { randomBytes } from "crypto";
 import { Prisma } from "@prisma/client";
-import { deckColumns, prepareDeck } from "@/lib/deckRegistration";
+import { ADMIN_SOURCE, DECK_BEY_SELECT, deckColumns, prepareDeck } from "@/lib/deckRegistration";
+import type { DeckBey } from "@/lib/deckFormat";
 import { hasMatchTrio, registeredDeckSize, registeredIds, registrationComplete } from "@/lib/deckFormat";
 import { auditAdminAction } from "@/lib/adminAudit";
 
@@ -91,6 +92,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
             tournamentId: params.id,
             userId: shadowUser.id,
             ...(createdBeys.length ? deckColumns(createdBeys) : {}),
+            ...ADMIN_SOURCE,
           },
           include: { user: { select: { id: true, name: true, isGuest: true } } },
         });
@@ -119,14 +121,15 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
     if (hasMatchTrio(tournament.deckType)) {
       const deck = await prepareDeck({ deckType: tournament.deckType, official: tournament.isOfficial, ownerId: userId, ids: beybladeIds, allowEmpty: true });
       if (!deck.ok) return NextResponse.json({ error: deck.error, duplicateParts: deck.duplicateParts }, { status: deck.status });
-      deckData = deck.columns ?? {};
+      deckData = { ...(deck.columns ?? {}), ...ADMIN_SOURCE };
     } else {
       const ids = Array.isArray(beybladeIds) ? beybladeIds.filter(Boolean) : [];
-      const owned = ids.length > 0 ? await prisma.beyblade.findMany({ where: { id: { in: ids }, userId } }) : [];
+      const owned = ids.length > 0 ? await prisma.beyblade.findMany({ where: { id: { in: ids }, userId }, select: DECK_BEY_SELECT }) : [];
       if (ids.length > 0 && owned.length !== ids.length) {
         return NextResponse.json({ error: "Algumas beyblades não pertencem ao jogador" }, { status: 400 });
       }
-      deckData = { beyblade1: ids[0] ?? null, beyblade2: ids[1] ?? null, beyblade3: ids[2] ?? null };
+      // same copy of the composition as a player's own registration (a partial deck is still allowed here)
+      deckData = ids.length ? { ...deckColumns(ids.map((id) => owned.find((b) => b.id === id)!) as DeckBey[]), ...ADMIN_SOURCE } : { ...ADMIN_SOURCE };
     }
 
     const participant = await prisma.tournamentParticipant.create({
@@ -280,7 +283,7 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
       const after = deck.columns ? registeredIds(deck.columns) : [];
       const updated = await prisma.tournamentParticipant.update({
         where: { id: participant.id },
-        data: { ...cols, ...(before.join() !== after.join() ? { beybladeInspected: false } : {}) },
+        data: { ...cols, ...ADMIN_SOURCE, ...(before.join() !== after.join() ? { beybladeInspected: false } : {}) },
       });
       await auditAdminAction({ kind: "DECK_CORRECTION", session, tournamentId: params.id, reason, before: { userId, beyblades: before }, after: { userId, beyblades: after } });
       return NextResponse.json(updated);
@@ -293,19 +296,18 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
     }
 
     const owned = ids.length > 0
-      ? await prisma.beyblade.findMany({ where: { id: { in: ids }, userId } })
+      ? await prisma.beyblade.findMany({ where: { id: { in: ids }, userId }, select: DECK_BEY_SELECT })
       : [];
     if (owned.length !== ids.length) {
       return NextResponse.json({ error: "Algumas beyblades não pertencem ao jogador" }, { status: 400 });
     }
 
+    // the copy of the composition follows the correction (it used to keep the old snapshot)
     const updated = await prisma.tournamentParticipant.update({
       where: { id: participant.id },
-      data: {
-        beyblade1: ids[0] ?? null,
-        beyblade2: ids[1] ?? null,
-        beyblade3: ids[2] ?? null,
-      },
+      data: ids.length
+        ? { ...deckColumns(ids.map((id) => owned.find((b) => b.id === id)!) as DeckBey[]), ...ADMIN_SOURCE }
+        : { beyblade1: null, beyblade2: null, beyblade3: null, beyblade4: null, deckSnapshot: Prisma.DbNull, deckSnapshotAt: null, ...ADMIN_SOURCE },
     });
 
     return NextResponse.json(updated);

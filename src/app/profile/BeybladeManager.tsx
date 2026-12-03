@@ -177,7 +177,7 @@ export default function BeybladeManager() {
   const flashSuccess = useCallback((msg: string) => {
     setSuccess(msg);
     if (successTimer.current) clearTimeout(successTimer.current);
-    successTimer.current = setTimeout(() => setSuccess(""), 3000);
+    successTimer.current = setTimeout(() => setSuccess(""), msg.length > 40 ? 7000 : 3000);
   }, []);
 
   useEffect(() => () => { if (successTimer.current) clearTimeout(successTimer.current); }, []);
@@ -370,10 +370,11 @@ export default function BeybladeManager() {
     });
     setSaving(false);
     if (res.ok) {
+      const saved = await res.json().catch(() => ({}));
       setForm(EMPTY);
       setEditingId(null);
       setShowForm(false);
-      flashSuccess("Combo salvo!");
+      flashSuccess(editingId && saved.decksAffected ? `Combo salvo! ${saved.decksAffected} deck(s) que o usam foram atualizados; inscrições já feitas mantêm a composição registrada.` : "Combo salvo!");
       fetchBeyblades();
     } else {
       const data = await res.json();
@@ -410,8 +411,9 @@ export default function BeybladeManager() {
         setDeleteError(data.error || "Erro ao remover combo.");
         return;
       }
+      const done = await res.json().catch(() => ({}));
       setConfirmingId(null);
-      flashSuccess("Combo removido!");
+      flashSuccess(done.decksAffected ? `Combo removido! ${done.decksAffected} deck(s) que o usavam agora precisam de revisão.` : "Combo removido!");
       await fetchBeyblades();
     } catch {
       setDeleteError("Erro ao remover combo.");
