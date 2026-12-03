@@ -16,7 +16,7 @@
 //
 // Bump VERSION when a cached file is replaced under the same name; activate
 // deletes every cache that doesn't belong to this version (incl. lbl-cache-v6).
-const VERSION = "v7";
+const VERSION = "v8";
 const STATIC = `lbl-static-${VERSION}`;
 const ARENA = `lbl-arena-${VERSION}`;
 const PAGES = `lbl-pages-${VERSION}`;
